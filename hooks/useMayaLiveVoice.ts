@@ -16,14 +16,22 @@
  *     useDeepgramVoiceAgent for intakeRecording.ts compatibility.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getSession } from '../services/authService';
+import { createLevelReporter, createVoiceOutputContext, startVoiceCapture, type VoiceCapture } from '../utils/voiceAudio';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
 const TARGET_SAMPLE_RATE = 24000;
-const BARGE_FADE_MS = 90;
+// Short fade on barge-in: a long one keeps Maya audible after the caller has
+// already started talking over her.
+const BARGE_FADE_MS = 50;
+// How long caller speech must persist before we treat it as a barge-in.
+const BARGE_IN_DELAY_MS = 60;
 const CAPTION_CLEAR_MS = 3000;
+// Playback lead before the first chunk of a reply — just enough to avoid a
+// click on the first sample, nothing more.
+const FIRST_CHUNK_LEAD_S = 0.02;
 const VAD_THRESHOLD = 0.015; // RMS threshold for voice activity detection
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -175,9 +183,13 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
   const wsRef = useRef<WebSocket | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const captureRef = useRef<VoiceCapture | null>(null);
   const outGainRef = useRef<GainNode | null>(null);
+
+  // Audio arrives every ~10 ms; re-rendering the meter that often would fight
+  // with playback scheduling on the main thread.
+  const reportInputLevel = useMemo(() => createLevelReporter(setInputLevel), []);
+  const reportVolumeLevel = useMemo(() => createLevelReporter(setVolumeLevel), []);
   const nextStartRef = useRef(0);
   const sourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const captionTimer = useRef<any>(null);
@@ -238,7 +250,7 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
     }
 
     setState('speaking');
-    const now = ctx.currentTime + (isFirst ? 0.1 : 0);
+    const now = ctx.currentTime + (isFirst ? FIRST_CHUNK_LEAD_S : 0);
     nextStartRef.current = Math.max(nextStartRef.current, now);
 
     const src = ctx.createBufferSource();
@@ -258,9 +270,9 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
     nextStartRef.current += audioBuffer.duration;
     sourcesRef.current.add(src);
 
-    // Update volume level for UI
-    setVolumeLevel(Math.min(100, resampled.reduce((sum, v) => sum + v * v, 0) / resampled.length * 500));
-  }, []);
+    // Update volume level for UI (throttled — one re-render per ~100 ms)
+    reportVolumeLevel(Math.min(100, resampled.reduce((sum, v) => sum + v * v, 0) / resampled.length * 500));
+  }, [reportVolumeLevel]);
 
   // ── Interrupt ────────────────────────────────────────────────────────────
 
@@ -276,14 +288,12 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
   // ── Disconnect ───────────────────────────────────────────────────────────
 
   const disconnect = useCallback(() => {
-    try { processorRef.current?.disconnect(); } catch { /* noop */ }
-    try { sourceRef.current?.disconnect(); } catch { /* noop */ }
+    try { captureRef.current?.stop(); } catch { /* noop */ }
     try { mixMicSrcRef.current?.disconnect(); } catch { /* noop */ }
     try { mixDestRef.current?.disconnect(); } catch { /* noop */ }
+    captureRef.current = null;
     mixMicSrcRef.current = null;
     mixDestRef.current = null;
-    processorRef.current = null;
-    sourceRef.current = null;
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
     try { audioCtxRef.current?.close(); } catch { /* noop */ }
@@ -322,42 +332,34 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
       return;
     }
 
+    // 2. Microphone permission first: it is the slowest, least predictable step,
+    // and the session socket can open while the caller is still answering the
+    // browser prompt.
+    const requestMic = async (): Promise<MediaStream> => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Microphone access is unavailable. Use HTTPS and a browser that supports it.');
+      }
+      return navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    };
+    const micPromise = requestMic()
+      .then(stream => ({ stream, error: null as Error | null }))
+      .catch((error: unknown) => ({
+        stream: null,
+        error: error instanceof Error ? error : new Error('Microphone access denied.'),
+      }));
+
     try {
-      // 2. Set up audio context (iOS-safe: no sampleRate in constructor)
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      const audioCtx = new AudioCtx();
+      // 3. Audio context (iOS-safe: no sampleRate in the constructor). The
+      // 'interactive' hint asks for the smallest output buffer available.
+      const audioCtx = createVoiceOutputContext();
       await audioCtx.resume();
       audioCtxRef.current = audioCtx;
 
       const outGain = audioCtx.createGain();
       outGain.connect(audioCtx.destination);
       outGainRef.current = outGain;
-
-      // 3. Microphone
-      let micStream: MediaStream;
-      try {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-        streamRef.current = micStream;
-      } catch {
-        throw new Error('Microphone access denied. Allow mic access to talk with Maya.');
-      }
-
-      // 4. Recording mix (same pattern as useDeepgramVoiceAgent)
-      if (opts.onRecordingStream) {
-        try {
-          const mixDest = audioCtx.createMediaStreamDestination();
-          outGain.connect(mixDest);
-          const mixMicSrc = audioCtx.createMediaStreamSource(micStream);
-          mixMicSrc.connect(mixDest);
-          mixDestRef.current = mixDest;
-          mixMicSrcRef.current = mixMicSrc;
-          opts.onRecordingStream(mixDest.stream);
-        } catch (err) {
-          console.warn('[useMayaLiveVoice] recording unavailable:', err);
-        }
-      }
 
       // 5. Open WebSocket to server relay
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -447,15 +449,34 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
         if (state !== 'disconnected') disconnect();
       };
 
-      // 6. Audio input pipeline
-      const source = audioCtx.createMediaStreamSource(micStream);
-      sourceRef.current = source;
-      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-      processorRef.current = processor;
+      // 6. Microphone + input pipeline. The upstream session is already
+      // connecting while the permission prompt resolves.
+      const mic = await micPromise;
+      if (!mic.stream) {
+        throw new Error('Microphone access denied. Allow mic access to talk with Maya.');
+      }
+      const micStream = mic.stream;
+      streamRef.current = micStream;
 
-      processor.onaudioprocess = (e) => {
-        const rawInput = e.inputBuffer.getChannelData(0);
-        const resampled = resampleFloat(rawInput, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
+      // Recording mix (same pattern as useDeepgramVoiceAgent)
+      if (opts.onRecordingStream) {
+        try {
+          const mixDest = audioCtx.createMediaStreamDestination();
+          outGain.connect(mixDest);
+          const mixMicSrc = audioCtx.createMediaStreamSource(micStream);
+          mixMicSrc.connect(mixDest);
+          mixDestRef.current = mixDest;
+          mixMicSrcRef.current = mixMicSrc;
+          opts.onRecordingStream(mixDest.stream);
+        } catch (err) {
+          console.warn('[useMayaLiveVoice] recording unavailable:', err);
+        }
+      }
+
+      // ~10 ms capture frames instead of a 4096-sample ScriptProcessor buffer:
+      // Maya hears the caller as they speak, not a fifth of a second later.
+      captureRef.current = await startVoiceCapture(audioCtx, micStream, (frame) => {
+        const resampled = resampleFloat(frame, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
 
         // Calculate input level
         let sum = 0;
@@ -463,7 +484,7 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
           sum += resampled[i] * resampled[i];
         }
         const rms = Math.sqrt(sum / resampled.length);
-        setInputLevel(Math.min(100, rms * 300));
+        reportInputLevel(Math.min(100, rms * 300));
 
         // VAD-based barge-in
         if (rms > VAD_THRESHOLD && sourcesRef.current.size > 0) {
@@ -472,7 +493,7 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
             if (sourcesRef.current.size > 0) {
               interrupt();
             }
-          }, 150);
+          }, BARGE_IN_DELAY_MS);
         }
 
         // Send audio (skip if muted)
@@ -480,19 +501,19 @@ export function useMayaLiveVoice(): UseMayaLiveVoiceResult {
           const pcmBuffer = floatToPcm16(resampled);
           ws.send(pcmBuffer);
         }
-      };
-
-      source.connect(processor);
-      processor.connect(audioCtx.destination);
+      });
 
     } catch (err) {
+      // If setup failed before the stream was adopted, make sure the microphone
+      // does not stay open behind the error state.
+      void micPromise.then(mic => mic.stream?.getTracks().forEach(track => track.stop()));
       const message = err instanceof Error ? err.message : 'Could not connect the voice line.';
       setError(message);
       setState('disconnected');
       disconnect();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disconnect, interrupt, playAudioChunk]);
+  }, [disconnect, interrupt, playAudioChunk, reportInputLevel]);
 
   // ── Text input ───────────────────────────────────────────────────────────
 
