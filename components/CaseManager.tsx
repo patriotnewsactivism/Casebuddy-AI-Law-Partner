@@ -3,7 +3,7 @@ import React, { useContext, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppContext } from '../App';
 import { Case, CaseStatus } from '../types';
-import { FileText, Upload, Eye, AlertTriangle, CheckCircle, Search, BrainCircuit, Plus, X, BookOpen, Library, Gavel, Scale, Clock, Pencil, Trash2, Download, MessageSquareText, CloudCheck, CloudOff } from 'lucide-react';
+import { FileText, Upload, Eye, AlertTriangle, CheckCircle, Search, BrainCircuit, Plus, X, BookOpen, Library, Gavel, Scale, Clock, Pencil, Trash2, Download, MessageSquareText, CloudCheck, CloudOff, Phone } from 'lucide-react';
 import { analyzeDocument, fileToGenerativePart } from '../services/geminiService';
 import { MOCK_CASE_TEMPLATES } from '../constants';
 import { handleError, handleSuccess } from '../utils/errorHandler';
@@ -377,9 +377,17 @@ const CaseManager = () => {
               {activeCase.assignedSpecialistId && (
                 <div>
                   <span className="text-slate-400 block">Assigned Attorney</span>
-                  <span className="text-slate-200">
-                    {LEGAL_SPECIALISTS.find(s => s.id === activeCase.assignedSpecialistId)?.name ?? activeCase.assignedSpecialistId}
-                  </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-slate-200">
+                      {LEGAL_SPECIALISTS.find(s => s.id === activeCase.assignedSpecialistId)?.name ?? activeCase.assignedSpecialistId}
+                    </span>
+                    <Link
+                      to={`/app/firm?call=${encodeURIComponent(activeCase.assignedSpecialistId)}`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-green-600/90 hover:bg-green-500 text-white text-xs font-semibold transition-colors"
+                    >
+                      <Phone size={11} /> Call
+                    </Link>
+                  </div>
                 </div>
               )}
             </div>

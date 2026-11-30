@@ -12,7 +12,7 @@ import { useMayaLiveVoice } from '../hooks/useMayaLiveVoice';
  *   - live captions, transcript tail, and in-call tool activity
  *
  * Two render modes:
- *   - compact  (FloatingVoiceButton popover)
+ *   - compact  (inline, small footprint)
  *   - full     (ClientIntake page section)
  */
 

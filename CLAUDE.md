@@ -119,6 +119,20 @@ Vercel and Netlify implementations must maintain the same response contract.
 `hooks/useDeepgramVoiceAgent.ts` authenticates the Deepgram Agent WebSocket
 with the temporary bearer token.
 
+## Firm Phone System
+
+`components/FirmPhone.tsx` is the single directory for calling anyone in the
+firm. `agents/firmDirectory.ts` normalizes attorneys, operations staff, and
+paralegals into one shape with a desk extension; `agents/voiceProfiles.ts`
+derives each person's live-call profile from their chat persona, so adding a
+person to `personas.ts` makes them callable. Calls run through
+`components/VoiceRoom.tsx` and `hooks/useDeepgramVoiceAgent.ts` with the active
+case attached.
+
+There is one phone surface. The legacy `IntercomPanel`, `FirmReception`, and
+`FloatingVoiceButton` duplicates were removed; `/app/intercom` and
+`/app/legal-team` redirect into the tabbed AI hub (`/app/ai-team`).
+
 ## AI Service Layer
 
 Text-generation callers use `services/deepseek.ts` for backward-compatible

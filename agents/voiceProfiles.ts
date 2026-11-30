@@ -4,6 +4,8 @@
 // multiple voice synthesis providers. The personality-driven system instruction remains
 // the same regardless of which voice provider is used.
 
+import { getSpecialistById, getParalegalById, PARALEGALS } from './personas';
+
 export interface VoiceProfile {
   agentId: string;
   /** Deepgram Aura-2 voice model id, e.g. "aura-2-thalia-en". */
@@ -179,12 +181,114 @@ ${CORE_RULES}`,
   },
 };
 
+// ── Attorneys & paralegals ──────────────────────────────────────────────────
+//
+// Every attorney and paralegal answers the firm phone line in their own voice.
+// Their text-chat persona stays the single source of truth for expertise and
+// personality; the block below only adds what changes on a live call.
+
+const FIRM_CALL_RULES = `
+FIRM PHONE CALL — you are answering your desk line, not writing a memo:
+- The active case file is already on your screen. Use it; don't ask for facts it already contains.
+- Talk like a colleague on the phone: 1-3 short sentences per turn, contractions, one question at a time. Stop and listen.
+- Move to the concrete next step quickly — what you need, what you'll do, who does what next.
+- Never read headings, bullet lists, or citations aloud. Summarize them conversationally.
+- If they need a filing-ready answer, say what you'd have to review and offer to follow up in writing.
+- Say the educational/planning disclaimer once, briefly, only when you give substantive guidance — never recite the full canned sentence on every turn.
+- This is educational/planning support. Formal representation and filing decisions require the licensed attorney's review of the specific facts.`;
+
+interface VoiceAssignment {
+  auraVoice: string;
+  elevenlabsVoiceId: string;
+  voiceLabel: string;
+}
+
+/** Distinct line for each attorney — no two attorneys share a voice. */
+const ATTORNEY_VOICES: Record<string, VoiceAssignment> = {
+  'criminal-defense': { auraVoice: 'aura-2-orion-en', elevenlabsVoiceId: 'TX3LPaxmHKxFdv7VOQHJ', voiceLabel: 'Orion · deep, American' },
+  'personal-injury': { auraVoice: 'aura-2-aurora-en', elevenlabsVoiceId: 'Xb7hH8MSUJpSbSDYk0k2', voiceLabel: 'Aurora · warm, American' },
+  'family-law': { auraVoice: 'aura-2-helena-en', elevenlabsVoiceId: 'XrExE9yKIg1WjnnlVkGX', voiceLabel: 'Helena · gentle, American' },
+  immigration: { auraVoice: 'aura-2-atlas-en', elevenlabsVoiceId: 'onwK4e9ZLuTAKqWW03F9', voiceLabel: 'Atlas · measured, American' },
+  'intellectual-property': { auraVoice: 'aura-2-juno-en', elevenlabsVoiceId: 'cgSgspJ2msm6clMCkdW9', voiceLabel: 'Juno · bright, American' },
+  corporate: { auraVoice: 'aura-2-zeus-en', elevenlabsVoiceId: 'iP95p4xoKVk53GoZ742B', voiceLabel: 'Zeus · confident, American' },
+  employment: { auraVoice: 'aura-2-hermes-en', elevenlabsVoiceId: 'ErXwobaYiN019PkySvjV', voiceLabel: 'Hermes · crisp, American' },
+  'real-estate': { auraVoice: 'aura-2-janus-en', elevenlabsVoiceId: 'TxGEqnHWrfWFTfGW9XjX', voiceLabel: 'Janus · steady, American' },
+  bankruptcy: { auraVoice: 'aura-2-electra-en', elevenlabsVoiceId: 'MF3mGyEYCl7XYWbV9V6O', voiceLabel: 'Electra · calm, American' },
+  'civil-litigation': { auraVoice: 'aura-2-mars-en', elevenlabsVoiceId: 'pNInz6obpgDQGcFmaJgB', voiceLabel: 'Mars · firm, American' },
+  'veterans-benefits': { auraVoice: 'aura-2-saturn-en', elevenlabsVoiceId: 'VR6AewLTigWG4xSOukaG', voiceLabel: 'Saturn · grounded, American' },
+  'estate-planning': { auraVoice: 'aura-2-ophelia-en', elevenlabsVoiceId: 'AZnzlk1XvdvUeBnXmlld', voiceLabel: 'Ophelia · thoughtful, American' },
+  'tax-law': { auraVoice: 'aura-2-odysseus-en', elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM', voiceLabel: 'Odysseus · precise, American' },
+};
+
+/** Paralegals share a small rotation — distinct from every attorney line. */
+const PARALEGAL_VOICES: VoiceAssignment[] = [
+  { auraVoice: 'aura-2-cora-en', elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM', voiceLabel: 'Cora · friendly, American' },
+  { auraVoice: 'aura-2-iris-en', elevenlabsVoiceId: 'EXAVITQu4vr4xnSDxMaL', voiceLabel: 'Iris · upbeat, American' },
+  { auraVoice: 'aura-2-callista-en', elevenlabsVoiceId: 'MF3mGyEYCl7XYWbV9V6O', voiceLabel: 'Callista · clear, American' },
+  { auraVoice: 'aura-2-luna-en', elevenlabsVoiceId: 'Xb7hH8MSUJpSbSDYk0k2', voiceLabel: 'Luna · soft, American' },
+];
+
+const derivedProfiles = new Map<string, VoiceProfile>();
+
+const firstName = (name: string): string => name.split(/\s+/)[0] || name;
+
+/** Build a live-call profile for an attorney from their chat persona. */
+function buildAttorneyProfile(id: string): VoiceProfile | undefined {
+  const specialist = getSpecialistById(id);
+  if (!specialist) return undefined;
+  const voice = ATTORNEY_VOICES[id] ?? {
+    auraVoice: 'aura-2-orion-en',
+    elevenlabsVoiceId: 'TX3LPaxmHKxFdv7VOQHJ',
+    voiceLabel: 'Orion · American',
+  };
+  return {
+    agentId: id,
+    auraVoice: voice.auraVoice,
+    voiceLabel: voice.voiceLabel,
+    elevenlabsVoiceId: voice.elevenlabsVoiceId,
+    systemInstruction: `${specialist.systemInstruction}
+
+${FIRM_CALL_RULES}`,
+    greeting: `${specialist.name} — ${specialist.practiceArea}. I've got the file up. What do you need?`,
+  };
+}
+
+/** Build a live-call profile for a paralegal from their chat persona. */
+function buildParalegalProfile(id: string): VoiceProfile | undefined {
+  const paralegal = getParalegalById(id);
+  if (!paralegal) return undefined;
+  const index = PARALEGALS.findIndex(p => p.id === id);
+  const voice = PARALEGAL_VOICES[(index < 0 ? 0 : index) % PARALEGAL_VOICES.length];
+  return {
+    agentId: id,
+    auraVoice: voice.auraVoice,
+    voiceLabel: voice.voiceLabel,
+    elevenlabsVoiceId: voice.elevenlabsVoiceId,
+    systemInstruction: `${paralegal.systemInstruction}
+
+You are covering the phone at ${paralegal.supervisorName}'s desk. You take the details and move the work forward; anything requiring legal judgment goes to ${paralegal.supervisorName}.
+
+${FIRM_CALL_RULES}`,
+    greeting: `${firstName(paralegal.name)} here, ${paralegal.supervisorName}'s desk. What do you need?`,
+  };
+}
+
 /**
- * Look up a voice profile by agent id (e.g. "maya", "lex").
- * Returns undefined if no profile is registered for that id.
+ * Look up a voice profile by firm-member id (e.g. "maya", "personal-injury",
+ * "paralegal-pi-1"). Attorneys and paralegals derive their call profile from
+ * their chat persona, so adding a person to personas.ts makes them callable.
  */
 export function getVoiceProfile(agentId: string): VoiceProfile | undefined {
-  return VOICE_PROFILES[agentId.toLowerCase()];
+  const id = agentId.toLowerCase();
+  const fixed = VOICE_PROFILES[id];
+  if (fixed) return fixed;
+
+  const cached = derivedProfiles.get(id);
+  if (cached) return cached;
+
+  const derived = buildAttorneyProfile(id) ?? buildParalegalProfile(id);
+  if (derived) derivedProfiles.set(id, derived);
+  return derived;
 }
 
 /**

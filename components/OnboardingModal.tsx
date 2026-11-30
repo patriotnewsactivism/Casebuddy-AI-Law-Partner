@@ -17,7 +17,7 @@ interface OnboardingModalProps {
 const STEPS: Step[] = [
   {
     title: 'Welcome to CaseBuddy',
-    description: 'Your AI-powered law firm. 8 specialized AI agents + 12 AI lawyers ready to work your cases from intake through verdict.',
+    description: 'Your AI-powered law firm. 8 specialized AI agents + 13 AI lawyers ready to work your cases from intake through verdict.',
     icon: <Scale size={48} className="text-gold-500" />,
   },
   {

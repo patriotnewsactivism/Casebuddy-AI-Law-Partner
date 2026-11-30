@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getSession } from '../services/authService';
+import { isSupabaseConfigured } from '../services/supabaseClient';
 
 // Live voice pipeline:
 //   Deepgram Voice Agent (ears + managed LLM + Aura-2 mouth)
@@ -139,8 +140,16 @@ const fetchVoiceCredential = async (publicEndpoint = false): Promise<VoiceCreden
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (!publicEndpoint) {
     const session = await getSession();
-    if (!session?.access_token) throw new Error('Sign in is required for voice access.');
-    headers.Authorization = `Bearer ${session.access_token}`;
+    if (session?.access_token) {
+      headers.Authorization = `Bearer ${session.access_token}`;
+    } else if (isSupabaseConfigured) {
+      // Signed-in firms: the browser must present a session before asking the
+      // broker for a voice token.
+      throw new Error('Sign in is required for voice access.');
+    }
+    // Local/demo mode (no Supabase configured, same gate as AuthGate) reaches
+    // the dev token broker without a session. Deployed brokers still reject
+    // unauthenticated callers server-side.
   } else {
     // Send the client/firm intake token explicitly when present. The broker still
     // supports same-origin /intake without a token for CaseBuddy's generic public

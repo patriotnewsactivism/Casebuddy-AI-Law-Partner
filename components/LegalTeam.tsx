@@ -1,8 +1,12 @@
 import { toast } from 'react-toastify';
 
 import React, { useState, useRef, useEffect, useContext, useMemo} from 'react';
-import { Send, MessageSquare, ChevronRight, ChevronLeft, RotateCcw, Scale, Mic, MicOff, Info, Briefcase, FileDown, Trash2, ThumbsUp, ThumbsDown, ChevronDown } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Send, MessageSquare, ChevronRight, ChevronLeft, RotateCcw, Scale, Phone, Info, Briefcase, FileDown, Trash2, ThumbsUp, ThumbsDown, ChevronDown } from 'lucide-react';
 import { LEGAL_SPECIALISTS, PARALEGALS, LegalSpecialist, Paralegal, getParalegalsByAttorney } from '../agents/personas';
+import { FirmMember, getFirmMember } from '../agents/firmDirectory';
+import VoiceMicButton from './VoiceMicButton';
+import VoiceRoom from './VoiceRoom';
 import AgentHeader from './AgentHeader';
 import { consultSpecialist, consultSpecialistStream } from '../services/geminiService';
 import { AppContext } from '../App';
@@ -42,41 +46,6 @@ const TypingIndicator = ({ colorClass }: { colorClass: string }) => (
   </div>
 );
 
-const VoiceButton = ({ onTranscript }: { onTranscript: (text: string) => void }) => {
-  const [listening, setListening] = useState(false);
-  const recRef = useRef<any>(null);
-
-  const toggle = () => {
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) return;
-    if (listening) {
-      recRef.current?.stop();
-      setListening(false);
-      return;
-    }
-    const rec = new SpeechRec();
-    rec.continuous = false;
-    rec.interimResults = false;
-    rec.lang = 'en-US';
-    rec.onresult = (e: any) => {
-      onTranscript(e.results[0][0].transcript);
-      setListening(false);
-    };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
-    rec.start();
-    recRef.current = rec;
-    setListening(true);
-  };
-
-  return (
-    <button onClick={toggle} title={listening ? 'Stop listening' : 'Voice input'}
-      className={`p-2 rounded-lg transition-colors ${listening ? 'text-red-400 bg-red-500/10 animate-pulse' : 'text-slate-500 hover:text-slate-300 hover:bg-slate-700'}`}>
-      {listening ? <MicOff size={18} /> : <Mic size={18} />}
-    </button>
-  );
-};
-
 interface ChatPanelProps {
   specialist: LegalSpecialist;
   session: ConsultationSession;
@@ -87,8 +56,9 @@ interface ChatPanelProps {
   onBack?: () => void;
   activeCase?: { title: string } | null;
   onFeedback: (msgIdx: number, feedback: 'positive' | 'negative') => void;
+  onCall?: () => void;
 }
-const ChatPanel: React.FC<ChatPanelProps> = ({ specialist, session, onSend, onReset, loading, streamingText, onBack, activeCase, onFeedback }) => {
+const ChatPanel: React.FC<ChatPanelProps> = ({ specialist, session, onSend, onReset, loading, streamingText, onBack, activeCase, onFeedback, onCall }) => {
   const [input, setInput] = useState('');
   const [reasoningMode, setReasoningMode] = useState<ReasoningMode>('standard');
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -160,6 +130,12 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ specialist, session, onSend, onRe
         <div className="flex-1 min-w-0">
           <AgentHeader agent={specialist} compact />
         </div>
+        {onCall && (
+          <button onClick={onCall} title={`Call ${specialist.name}`}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-green-600/90 hover:bg-green-500 text-white text-xs font-semibold transition-colors shrink-0">
+            <Phone size={14} /> <span className="hidden sm:inline">Call</span>
+          </button>
+        )}
         {session.messages.length > 0 && (
           <button onClick={exportTranscript} title="Export transcript"
             className="p-2 text-slate-500 hover:text-slate-300 hover:bg-slate-800 rounded-lg transition-colors shrink-0">
@@ -310,7 +286,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ specialist, session, onSend, onRe
             className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 resize-none outline-none"
           />
           <div className="flex items-center gap-1 shrink-0">
-            <VoiceButton onTranscript={t => setInput(prev => prev + (prev ? ' ' : '') + t)} />
+            <VoiceMicButton onTranscript={t => setInput(prev => prev + (prev ? ' ' : '') + t)} />
             <button onClick={submit} disabled={!input.trim() || loading}
               className={`p-2 rounded-lg transition-colors ${input.trim() && !loading ? `${specialist.colorClass.replace('text-', 'bg-').replace('-400', '-500')} text-white hover:opacity-90` : 'text-slate-600 bg-slate-700 cursor-not-allowed'}`}>
               <Send size={16} />
@@ -367,8 +343,16 @@ const SESSIONS_KEY = 'casebuddy_legal_sessions';
 
 const LegalTeam: React.FC = () => {
   const { activeCase } = useContext(AppContext);
+  const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<'attorneys' | 'staff'>('attorneys');
-  const [activeId, setActiveId] = useState<string>(LEGAL_SPECIALISTS[0].id);
+  const [activeId, setActiveId] = useState<string>(() => {
+    const requested = searchParams.get('agent');
+    const known = requested && (
+      LEGAL_SPECIALISTS.some(s => s.id === requested) || PARALEGALS.some(p => p.id === requested)
+    );
+    return known ? requested : LEGAL_SPECIALISTS[0].id;
+  });
+  const [callMember, setCallMember] = useState<FirmMember | null>(null);
   const [sessions, setSessions] = useState<Record<string, ConsultationSession>>(() => {
     try {
       const saved = localStorage.getItem(SESSIONS_KEY);
@@ -379,6 +363,18 @@ const LegalTeam: React.FC = () => {
   const [streamingText, setStreamingText] = useState('');
   const [showInfo, setShowInfo] = useState(false);
   const [mobileShowChat, setMobileShowChat] = useState(false);
+
+  // Deep link from the firm phone: /app/ai-team?tab=specialists&agent=<id>
+  const requestedAgent = searchParams.get('agent');
+  useEffect(() => {
+    if (!requestedAgent) return;
+    const isAttorney = LEGAL_SPECIALISTS.some(s => s.id === requestedAgent);
+    const isParalegal = PARALEGALS.some(p => p.id === requestedAgent);
+    if (!isAttorney && !isParalegal) return;
+    setActiveId(requestedAgent);
+    setActiveTab(isParalegal ? 'staff' : 'attorneys');
+    setMobileShowChat(true);
+  }, [requestedAgent]);
 
   useEffect(() => {
     try { localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions)); } catch {}
@@ -543,6 +539,18 @@ const LegalTeam: React.FC = () => {
     toast.success('Consultation history cleared.');
   };
 
+  if (callMember) {
+    return (
+      <div className="max-w-5xl mx-auto pt-2">
+        <VoiceRoom
+          member={callMember}
+          onBack={() => setCallMember(null)}
+          onMessage={() => setCallMember(null)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col h-[calc(100vh-8rem)]">
       <div className="mb-4 sm:mb-6 shrink-0">
@@ -552,7 +560,7 @@ const LegalTeam: React.FC = () => {
               <Scale className="text-gold-500" size={24} />
               Legal Team
             </h1>
-            <p className="text-slate-400 mt-1 text-sm">Consult with AI lawyers in 12 practice areas.</p>
+            <p className="text-slate-400 mt-1 text-sm">Consult with AI lawyers in {LEGAL_SPECIALISTS.length} practice areas — message or call their desk line.</p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -692,6 +700,7 @@ const LegalTeam: React.FC = () => {
                   onBack={() => setMobileShowChat(false)}
                   activeCase={activeCase}
                   onFeedback={handleFeedback}
+                  onCall={() => setCallMember(getFirmMember(activeId) ?? null)}
                 />
               );
             }
@@ -707,6 +716,7 @@ const LegalTeam: React.FC = () => {
                 onBack={() => setMobileShowChat(false)}
                 activeCase={activeCase}
                 onFeedback={handleFeedback}
+                onCall={() => setCallMember(getFirmMember(activeId) ?? null)}
               />
             );
           })()}
