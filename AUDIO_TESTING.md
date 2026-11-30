@@ -49,7 +49,7 @@ The AI responds with:
 
 ### Test 1: Microphone Access
 
-1. Open CaseBuddy in your browser: `http://localhost:3000`
+1. Open CaseBuddy in your browser: `http://localhost:5000`
 2. Navigate to **Trial Simulator**
 3. Select any case (or create one)
 4. Choose a trial phase (e.g., "Cross Examination")

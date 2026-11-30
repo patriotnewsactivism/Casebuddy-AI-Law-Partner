@@ -1,5 +1,42 @@
 # What's New in CaseBuddy - Major Update! 🎉
 
+> **Historical record.** Entries below document earlier releases. Route paths and
+> ports in older entries may no longer match the current app (the dev server
+> runs on port 5000, and firm routes live under `/app/*`). Current surfaces are
+> listed in [`README.md`](./README.md) and
+> [`IMPLEMENTATION_STATUS.md`](./IMPLEMENTATION_STATUS.md).
+
+## 2026-11 — Voice and Firm Phone refactor
+
+### One call surface for the firm
+
+`/app/firm` (`components/FirmPhone.tsx`) is now the single directory for calling
+anyone in the firm. `agents/firmDirectory.ts` normalizes attorneys, operations
+staff, and paralegals into one shape with a desk extension, and
+`agents/voiceProfiles.ts` derives each person's live-call profile from their
+chat persona — so adding a person to `agents/personas.ts` makes them callable.
+Calls run through `components/VoiceRoom.tsx` and
+`hooks/useDeepgramVoiceAgent.ts` with the active case attached.
+
+The legacy `IntercomPanel`, `FirmReception`, and `FloatingVoiceButton`
+duplicates were removed. `/app/intercom` redirects to `/app/firm`, and
+`/app/legal-team` redirects into the tabbed AI hub
+(`/app/ai-team?tab=specialists`).
+
+### Dual-engine realtime voice
+
+Realtime voice uses a primary `gemini-3.1-flash-live-preview` engine with an
+automatic production fallback to `gemini-2.5-flash-native-audio-preview`.
+`GEMINI_LIVE_MODEL`, `GEMINI_LIVE_FALLBACK_MODEL`, and `GEMINI_LIVE_VOICE`
+override the defaults. Browser voice sessions authenticate Deepgram with
+short-lived bearer tokens from `/api/ai/voice-keys` (signed-in) or
+`/api/ai/voice-keys-public` (public intake), never the permanent key.
+
+### Verification
+
+A Vitest suite (`test/realtime-voice-intake.test.ts`) now covers the realtime
+voice intake flow; run it with `npm test`.
+
 ## Overview
 
 CaseBuddy has been transformed from a basic prototype into a **world-class legal trial preparation platform** with features no competitor offers. This update includes **3 game-changing features** plus critical infrastructure improvements.
@@ -317,7 +354,7 @@ cp .env.local.example .env.local
 npm run dev
 
 # 4. Open browser
-# Go to http://localhost:3000 (or 3001 if 3000 is busy)
+# Go to http://localhost:5000
 ```
 
 ### Recommended Workflow
@@ -453,7 +490,7 @@ npm run dev
 
 ---
 
-**Try it now**: `npm run dev` then visit `http://localhost:3000`
+**Try it now**: `npm run dev` then visit `http://localhost:5000`
 
 🎓 **Mock Jury** is waiting at `/jury`
 📊 **Session History** is at `/sessions`

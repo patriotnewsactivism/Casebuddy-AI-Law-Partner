@@ -27,7 +27,6 @@
 ## 🟡 IN PROGRESS
 
 - [ ] **Mail Center UI** — Verify Mail Room at casebuddy.live shows inbound + outbound threads.
-- [ ] **Phone / Intercom** — Real-time voice communication with AI agents inside Mail Center (Twilio Voice).
 
 ---
 
@@ -42,6 +41,14 @@
 - [x] `/api/webhooks/case-event` — event-driven triggers on case state changes
 - [x] Mail Center module wired to all agent workflows
 - [x] MX record — `mx.sendgrid.net` on `casebuddy.live` ✅
+- [x] **Firm Phone** — `/app/firm` is the single call directory for the firm
+      (`FirmPhone` + `VoiceRoom` + Deepgram voice agent), with the active case
+      attached
+- [x] **Realtime voice** — dual-engine Gemini Live (primary + production
+      fallback), short-lived Deepgram bearer tokens
+- [x] Removed legacy `IntercomPanel`, `FirmReception`, and `FloatingVoiceButton`
+      duplicates; `/app/intercom` now redirects to `/app/firm`
+- [x] Vitest suite for realtime voice intake (`npm test`)
 
 ---
 

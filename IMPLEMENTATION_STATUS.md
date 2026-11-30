@@ -1,6 +1,6 @@
 # CaseBuddy Implementation Status
 
-_Last updated: 2026-08-24_
+_Last updated: 2026-11-30_
 
 This file describes the **current canonical platform**. Older statements that CaseBuddy had no backend, no authentication, browser-exposed provider keys, or localStorage-only persistence referred to an early prototype and are no longer current.
 
@@ -16,9 +16,11 @@ Primary stack:
 
 - React 19 + TypeScript + Vite
 - Supabase Postgres/Auth/RLS/Storage
-- Vercel
+- Vercel (primary), Netlify Functions, and a long-running Node adapter
+  (`server/index.ts`, `npm start`) as secondary targets
 - server-side AI/provider credential handling
 - authenticated background/Edge Function workflows
+- Vitest coverage for the realtime voice intake suite
 
 ## Current product surfaces
 
