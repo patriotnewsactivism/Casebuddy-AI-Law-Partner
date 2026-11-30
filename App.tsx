@@ -142,6 +142,7 @@ const NAV_GROUPS = [
     label: 'Firm Office',
     items: [
       { path: '/app/ai-team', icon: Scale, label: 'AI Legal Team', badge: '13' },
+      { path: '/app/firm', icon: PhoneCall, label: 'Firm Phone' },
       { path: '/app/firm-command', icon: Network, label: 'Firm Command', badge: 'Auto' },
       { path: '/app/mail-room', icon: Mail, label: 'Mail Room' },
       { path: '/app/client-portal', icon: User, label: 'Client Portal' },

@@ -48,6 +48,7 @@ import webhooksUserSignupHandler from '../api/webhooks/user-signup';
 // WebSocket handlers for live voice (bidirectional streaming).
 import { handleClientStream } from '../api/voice/client-stream';
 import { handleTwilioMedia } from '../api/voice/twilio-media';
+import { handleDeepgramAgentRelay } from '../api/voice/deepgram-agent';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -210,6 +211,7 @@ import { WebSocketServer } from 'ws';
 
 const clientStreamWss = new WebSocketServer({ noServer: true });
 const twilioMediaWss = new WebSocketServer({ noServer: true });
+const deepgramAgentWss = new WebSocketServer({ noServer: true });
 
 clientStreamWss.on('connection', (ws, req) => {
   const url = new URL(req.url || '', `http://${req.headers.host}`);
@@ -219,6 +221,10 @@ clientStreamWss.on('connection', (ws, req) => {
 
 twilioMediaWss.on('connection', (ws) => {
   handleTwilioMedia(ws);
+});
+
+deepgramAgentWss.on('connection', (ws) => {
+  handleDeepgramAgentRelay(ws);
 });
 
 server.on('upgrade', (request, socket, head) => {
@@ -231,6 +237,10 @@ server.on('upgrade', (request, socket, head) => {
   } else if (pathname === '/api/voice/twilio-media') {
     twilioMediaWss.handleUpgrade(request, socket, head, (ws) => {
       twilioMediaWss.emit('connection', ws, request);
+    });
+  } else if (pathname === '/api/voice/deepgram-agent') {
+    deepgramAgentWss.handleUpgrade(request, socket, head, (ws) => {
+      deepgramAgentWss.emit('connection', ws, request);
     });
   } else {
     socket.destroy();

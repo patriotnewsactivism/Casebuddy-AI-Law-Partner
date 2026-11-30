@@ -9,7 +9,9 @@ export default defineConfig(({ mode }) => {
   // server may use them inside middleware, but it must never define them into
   // the browser bundle or return permanent credentials to the browser.
   const grantDeepgramToken = async () => {
-    const apiKey = (env.DEEPGRAM_API_KEY || '').trim();
+    // Read process.env as well as the .env files: deployed/containerized dev
+    // servers receive provider keys as real environment variables.
+    const apiKey = (env.DEEPGRAM_API_KEY || process.env.DEEPGRAM_API_KEY || '').trim();
     if (!apiKey) throw new Error('Voice service not configured');
 
     const response = await fetch('https://api.deepgram.com/v1/auth/grant', {
@@ -97,7 +99,7 @@ export default defineConfig(({ mode }) => {
             }
 
             if (req.method === 'POST' && req.url === '/api/ai/gemini') {
-              const geminiKey = (env.GEMINI_API_KEY || '').trim();
+              const geminiKey = (env.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
               if (!geminiKey) {
                 res.writeHead(503, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ error: 'Gemini API key not configured' }));
@@ -154,7 +156,7 @@ export default defineConfig(({ mode }) => {
 
             // Live voice session token (dev mode)
             if (req.method === 'POST' && req.url === '/api/ai/live-token') {
-              const geminiKey = (env.GEMINI_API_KEY || '').trim();
+              const geminiKey = (env.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
               if (!geminiKey) {
                 res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                 res.end(JSON.stringify({ error: 'GEMINI_API_KEY not configured for live voice' }));
@@ -222,6 +224,23 @@ export default defineConfig(({ mode }) => {
                 });
               } catch (err) {
                 console.error('[vite-dev] Twilio WS upgrade failed:', err);
+                socket.destroy();
+              }
+              return;
+            }
+
+            // Same-origin relay for the Deepgram voice agent. Used when the
+            // server key cannot mint short-lived browser tokens.
+            if (pathname === '/api/voice/deepgram-agent') {
+              try {
+                const { WebSocketServer } = await import('ws');
+                const wss = new WebSocketServer({ noServer: true });
+                wss.handleUpgrade(request, socket, head, async (ws) => {
+                  const { handleDeepgramAgentRelay } = await import('./api/voice/deepgram-agent');
+                  handleDeepgramAgentRelay(ws);
+                });
+              } catch (err) {
+                console.error('[vite-dev] Deepgram agent WS upgrade failed:', err);
                 socket.destroy();
               }
               return;
