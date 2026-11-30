@@ -41,29 +41,6 @@ interface SendArgs {
   replyTo?: string;
 }
 
-async function sendViaSendgrid(args: SendArgs): Promise<{ ok: boolean; detail?: string }> {
-  const key = (process.env.SENDGRID_API_KEY || '').trim();
-  if (!key) return { ok: false, detail: 'SendGrid not configured' };
-  try {
-    const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        personalizations: [{ to: args.to.map(email => ({ email })) }],
-        from: { email: FIRM_EMAIL, name: FIRM_NAME },
-        reply_to: args.replyTo ? { email: args.replyTo } : undefined,
-        subject: args.subject,
-        content: [{ type: 'text/html', value: args.html }],
-      }),
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (res.ok) return { ok: true };
-    return { ok: false, detail: (await res.text().catch(() => '')).slice(0, 200) || `status ${res.status}` };
-  } catch (err) {
-    return { ok: false, detail: err instanceof Error ? err.message : 'SendGrid request failed' };
-  }
-}
-
 async function sendViaResend(args: SendArgs): Promise<{ ok: boolean; detail?: string }> {
   const key = (process.env.RESEND_API_KEY || '').trim();
   if (!key) return { ok: false, detail: 'Resend not configured' };
@@ -89,21 +66,16 @@ async function sendViaResend(args: SendArgs): Promise<{ ok: boolean; detail?: st
 
 async function deliver(args: SendArgs): Promise<{ outcome: EmailOutcome; provider?: string; detail?: string }> {
   if (!args.to.length) return { outcome: 'skipped' };
-  const hasSendgrid = !!(process.env.SENDGRID_API_KEY || '').trim();
-  const hasResend = !!(process.env.RESEND_API_KEY || '').trim();
-  if (!hasSendgrid && !hasResend) {
-    console.warn('[intake/notify] no email provider configured (SENDGRID_API_KEY / RESEND_API_KEY)');
+  if (!(process.env.RESEND_API_KEY || '').trim()) {
+    console.warn('[intake/notify] no email provider configured (RESEND_API_KEY)');
     return { outcome: 'unconfigured' };
   }
 
-  const primary = await sendViaSendgrid(args);
-  if (primary.ok) return { outcome: 'sent', provider: 'sendgrid' };
+  const sent = await sendViaResend(args);
+  if (sent.ok) return { outcome: 'sent', provider: 'resend' };
 
-  const fallback = await sendViaResend(args);
-  if (fallback.ok) return { outcome: 'sent', provider: 'resend' };
-
-  console.warn('[intake/notify] email delivery failed:', primary.detail, '|', fallback.detail);
-  return { outcome: 'failed', detail: fallback.detail || primary.detail };
+  console.warn('[intake/notify] email delivery failed:', sent.detail);
+  return { outcome: 'failed', detail: sent.detail };
 }
 
 // ── Templates ───────────────────────────────────────────────────────────────

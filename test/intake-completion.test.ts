@@ -106,14 +106,6 @@ function stubMailFetch(outcome: 'ok' | 'fail' = 'ok') {
   sentEmails = [];
   vi.stubGlobal('fetch', vi.fn(async (url: any, init: any) => {
     const body = JSON.parse(String(init?.body || '{}'));
-    if (String(url).includes('sendgrid')) {
-      if (outcome === 'fail') return { ok: false, status: 500, text: async () => 'sendgrid down' };
-      sentEmails.push({
-        to: (body.personalizations?.[0]?.to || []).map((r: any) => r.email),
-        subject: body.subject,
-      });
-      return { ok: true, status: 202, text: async () => '' };
-    }
     if (String(url).includes('resend')) {
       if (outcome === 'fail') return { ok: false, status: 500, text: async () => 'resend down' };
       sentEmails.push({ to: body.to || [], subject: body.subject });
@@ -127,8 +119,8 @@ beforeEach(() => {
   process.env.SUPABASE_URL = 'https://sb.test';
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-key';
   process.env.CASEBUDDY_CANONICAL_FIRM_ID = 'firm-1';
-  process.env.SENDGRID_API_KEY = 'sg-key';
-  delete process.env.RESEND_API_KEY;
+  process.env.RESEND_API_KEY = 're-key';
+  delete process.env.SENDGRID_API_KEY;
   h.state.queries = [];
   h.state.resolve = () => ({ data: null, error: null });
   h.state.storage.createSignedUploadUrl = vi.fn(async () => ({ data: { token: 'upload-token' }, error: null }));
@@ -203,7 +195,7 @@ describe('intake completion notifications', () => {
 
   it('reports email as unconfigured rather than silently succeeding', async () => {
     stubMailFetch();
-    delete process.env.SENDGRID_API_KEY;
+    delete process.env.RESEND_API_KEY;
 
     const result = await notifyIntakeCompleted({
       intake: { email: 'jane@example.com', fullName: 'Jane Doe' },
