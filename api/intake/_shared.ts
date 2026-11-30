@@ -2,6 +2,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const RESOLVE_TIMEOUT_MS = 5_000;
 
+/** Private bucket holding documents a client uploaded against their intake. */
+export const INTAKE_DOCUMENT_BUCKET = 'case-documents';
+
 function supabaseUrl(): string {
   return (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
 }

@@ -8,12 +8,12 @@ import {
 import { useDeepgramVoiceAgent } from '../hooks/useDeepgramVoiceAgent';
 import { extractIntake, scoreIntake, callGeminiProxy } from '../services/intakeService';
 import {
-  submitIntake, saveIntakeProgress, resumeIntake, newResumeToken,
+  submitIntake, saveIntakeProgress, saveIntakeProgressDetailed, resumeIntake, newResumeToken,
+  type IntakeNotificationStatus,
 } from '../services/intakeStore';
 import { startIntakeRecorder, uploadIntakeRecording, type IntakeRecorderHandle } from '../services/intakeRecording';
 import { extractContactFromTranscript, isValidEmail, isValidPhone, normalizePhone } from '../services/intakeContact';
 import { resolveClientToken, markInviteCompleted, ResolvedClientInvite } from '../services/clientInviteStore';
-import { emailIntakeHandoff, emailClientIntakeConfirmation } from '../services/firmComms';
 import { IntakeData, IntakeScore } from '../types';
 import { toast } from 'react-toastify';
 import { deepseekChat } from '../services/deepseek';
@@ -276,6 +276,7 @@ const PublicIntake: React.FC = () => {
 
   const [phase, setPhase] = useState<Phase>('welcome');
   const [result, setResult] = useState<IntakeScore | null>(null);
+  const [emailStatus, setEmailStatus] = useState<IntakeNotificationStatus | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [docRequest, setDocRequest] = useState<ReturnType<typeof generateDocumentRequestLink> | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
@@ -435,13 +436,14 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
 
     finalizedRef.current = true;
     let intakeId: string | undefined;
+    let notifications: IntakeNotificationStatus | undefined;
     try {
       if (mode === 'voice') {
         // A voice call has been checkpointing all along under its resume token.
         // Finalize that same row — calling submitIntake here would insert a
         // second, duplicate intake for one conversation and leave the partial
         // behind to be chased as if the caller had never finished.
-        const id = await saveIntakeProgress({
+        const saved = await saveIntakeProgressDetailed({
           resumeToken:    resumeTokenRef.current,
           firmId:         firmId ?? undefined,
           completion:     'complete',
@@ -451,7 +453,8 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
           recordingConsent: recordingConsentRef.current,
           clientInviteId: clientInvite?.invite_id || undefined,
         });
-        intakeId = id || savedIntakeIdRef.current || undefined;
+        intakeId = saved.intakeId || savedIntakeIdRef.current || undefined;
+        notifications = saved.notifications;
       } else {
         const result = await submitIntake({
           firmId:         firmId ?? undefined,
@@ -475,15 +478,14 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
       setPhase('result');
       return;
     }
-    // Hand the case off to the routed specialist by email
-    void emailIntakeHandoff(intake, finalScore);
-    // Confirm receipt directly with the prospective client — rehashed synopsis + under-review notice
-    void emailClientIntakeConfirmation(intake, finalScore);
+    // The server sends the caller's written confirmation and the firm handoff
+    // as part of completing the intake, so they still go out if this tab
+    // closes — and they work for anonymous callers with no firm session.
+    setEmailStatus(notifications || null);
     setResult(finalScore);
-    // Generate document upload request for this intake
+    // Document upload link — the resume token in it authorizes the upload.
     if (intakeId) {
-      const docReq = generateDocumentRequestLink(intakeId);
-      setDocRequest(docReq);
+      setDocRequest(generateDocumentRequestLink(intakeId, resumeTokenRef.current));
     }
     setPhase('result');
   };
@@ -1276,6 +1278,17 @@ Return ONLY valid JSON:
                       Case priority: {result.urgency ?? 'Standard'}
                     </div>
                   )}
+                  {emailStatus?.clientEmail === 'sent' && (
+                    <p className="text-xs text-slate-400 mt-3">
+                      A written confirmation is on its way to {emailStatus.clientEmailTo}.
+                    </p>
+                  )}
+                  {emailStatus && emailStatus.clientEmail !== 'sent' && (
+                    <p className="text-xs text-amber-400/90 mt-3 max-w-sm mx-auto">
+                      We couldn't send your confirmation email just now — your intake is safely
+                      with our team, and they will follow up with you directly.
+                    </p>
+                  )}
                 </div>
               )}
               {/* Document Upload CTA */}
@@ -1293,16 +1306,25 @@ Return ONLY valid JSON:
                           : 'Use this link to upload photos, police reports, medical records, or any documents related to your case.'
                         }
                       </p>
-                      <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(docRequest.uploadUrl);
-                          toast.success(storedLang === 'es' ? 'Enlace copiado' : 'Link copied');
-                        }}
-                        className="mt-2 flex items-center gap-1.5 text-xs bg-blue-500/20 border border-blue-500/40 text-blue-300 px-3 py-1.5 rounded-lg hover:bg-blue-500/30 transition-all"
-                      >
-                        <Copy size={12} />
-                        {storedLang === 'es' ? 'Copiar Enlace' : 'Copy Upload Link'}
-                      </button>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <a
+                          href={docRequest.uploadUrl}
+                          className="flex items-center gap-1.5 text-xs bg-blue-500/20 border border-blue-500/40 text-blue-300 px-3 py-1.5 rounded-lg hover:bg-blue-500/30 transition-all"
+                        >
+                          <Upload size={12} />
+                          {storedLang === 'es' ? 'Abrir Enlace' : 'Open Upload Page'}
+                        </a>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(docRequest.uploadUrl);
+                            toast.success(storedLang === 'es' ? 'Enlace copiado' : 'Link copied');
+                          }}
+                          className="flex items-center gap-1.5 text-xs bg-blue-500/20 border border-blue-500/40 text-blue-300 px-3 py-1.5 rounded-lg hover:bg-blue-500/30 transition-all"
+                        >
+                          <Copy size={12} />
+                          {storedLang === 'es' ? 'Copiar Enlace' : 'Copy Upload Link'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -49,6 +49,16 @@
   status = 200
 
 [[redirects]]
+  from = "/api/intake/document-upload"
+  to = "/.netlify/functions/intake-document-upload"
+  status = 200
+
+[[redirects]]
+  from = "/api/intake/document-download"
+  to = "/.netlify/functions/intake-document-download"
+  status = 200
+
+[[redirects]]
   from = "/api/intake/recording-upload"
   to = "/.netlify/functions/intake-recording-upload"
   status = 200

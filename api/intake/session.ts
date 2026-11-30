@@ -1,4 +1,5 @@
 import { clientIp, intakeCors, intakeServiceClient, json, resolveIntakeRoute, takeIntakeRateSlot } from './_shared';
+import { notifyIntakeCompleted, type IntakeNotificationResult } from './_shared/notify';
 
 export const config = { runtime: 'edge' };
 
@@ -152,6 +153,31 @@ async function ensureAutomationQueued(
   return true;
 }
 
+/**
+ * A completed intake owes the caller a written confirmation and the firm a
+ * handoff report. This runs on the save that flips the row to complete — not
+ * from the browser — so it still happens when the caller closes the tab, and
+ * it works for anonymous callers who have no firm session.
+ */
+async function notifyCompletion(payload: Record<string, unknown>): Promise<IntakeNotificationResult | undefined> {
+  try {
+    const intake = asObject(payload.intake);
+    return await notifyIntakeCompleted({
+      intake,
+      fullName: asString(payload.full_name, 200) || asString(intake.fullName, 200) || 'Prospective Client',
+      matterType: asString(payload.matter_type, 200) || asString(intake.matterType, 200) || 'General Inquiry',
+      score: Math.max(0, Math.min(100, Number(payload.score) || 0)),
+      disposition: asString(payload.disposition, 32) || 'review',
+      urgency: asString(payload.urgency, 32) || 'medium',
+      recommendedAgentId: asString(payload.recommended_agent_id, 200),
+    });
+  } catch (error) {
+    // A mail outage must never cost the intake that was just saved.
+    console.warn('[intake/session] notification dispatch failed:', error);
+    return undefined;
+  }
+}
+
 export default async function handler(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: intakeCors(req) });
   if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405);
@@ -214,7 +240,8 @@ export default async function handler(req: Request): Promise<Response> {
     const automationQueued = completion === 'complete'
       ? await ensureAutomationQueued(supabase, String(existing.id), route.firmId)
       : false;
-    return json(req, { intakeId: existing.id, automationQueued });
+    const notifications = completion === 'complete' ? await notifyCompletion(payload) : undefined;
+    return json(req, { intakeId: existing.id, automationQueued, notifications });
   }
 
   if (asString(payload.recording_path, 1000)) {
@@ -227,5 +254,6 @@ export default async function handler(req: Request): Promise<Response> {
   const automationQueued = completion === 'complete'
     ? await ensureAutomationQueued(supabase, String(data.id), route.firmId)
     : false;
-  return json(req, { intakeId: data.id, automationQueued }, 201);
+  const notifications = completion === 'complete' ? await notifyCompletion(payload) : undefined;
+  return json(req, { intakeId: data.id, automationQueued, notifications }, 201);
 }

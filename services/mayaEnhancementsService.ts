@@ -168,9 +168,12 @@ LÍMITES:
   };
 };
 
-export const generateDocumentRequestLink = (intakeId: string): DocumentRequest => {
+export const generateDocumentRequestLink = (intakeId: string, resumeToken?: string): DocumentRequest => {
   const id = `doc_req_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-  const uploadUrl = `${window.location.origin}/intake/upload/${intakeId}`;
+  // The upload page is public, so the link carries the caller's unguessable
+  // resume token — that is what authorizes the upload server-side.
+  const token = (resumeToken || '').trim();
+  const uploadUrl = `${window.location.origin}/intake/upload/${intakeId}${token ? `?t=${encodeURIComponent(token)}` : ''}`;
 
   const docRequest: DocumentRequest = {
     id,
@@ -210,10 +213,10 @@ export const getDocumentRequestText = (intakeId: string, lang?: SupportedLanguag
   const language = lang ?? getStoredLanguage();
 
   if (language === 'es') {
-    return 'Una cosa más — le voy a enviar un enlace donde puede subir cualquier documento que tenga. Fotos, informes policiales, registros médicos — cualquier cosa que ayude a su caso. Debería recibir un mensaje de texto con el enlace en un momento.';
+    return 'Una cosa más — al terminar verá en la pantalla un enlace donde puede subir cualquier documento que tenga. Fotos, informes policiales, registros médicos — cualquier cosa que ayude a su caso.';
   }
 
-  return "One more thing — I'm going to send you a link where you can upload any documents you have. Photos, police reports, medical records — anything that helps your case. You should get a text with the link in just a moment.";
+  return "One more thing — when we're done you'll see a link on your screen where you can upload any documents you have. Photos, police reports, medical records — anything that helps your case.";
 };
 
 export const getMayaWrapUpText = (
@@ -237,7 +240,7 @@ export const getMayaWrapUpText = (
     }
 
     if (hasDocRequest) {
-      parts.push('Le envié un enlace para que suba sus documentos cuando pueda.');
+      parts.push('Verá en pantalla un enlace para subir sus documentos cuando pueda.');
     }
 
     parts.push('Uno de nuestros abogados revisará su caso y le dará seguimiento. Hizo bien en llamar.');
@@ -255,7 +258,7 @@ export const getMayaWrapUpText = (
   }
 
   if (hasDocRequest) {
-    parts.push("I've sent you a link to upload your documents whenever you can.");
+    parts.push('There is a link on your screen to upload your documents whenever you can.');
   }
 
   parts.push("One of our attorneys will review your case and follow up. You did the right thing calling.");

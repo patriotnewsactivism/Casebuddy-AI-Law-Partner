@@ -52,6 +52,8 @@ export default defineConfig(({ mode }) => {
           for (const key of [
             'SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
             'CASEBUDDY_CANONICAL_FIRM_ID', 'CRON_SECRET', 'ALLOWED_ORIGIN',
+            // Outbound intake notifications (see api/intake/_shared/notify.ts).
+            'SENDGRID_API_KEY', 'RESEND_API_KEY',
           ]) {
             if (env[key] && !process.env[key]) process.env[key] = env[key];
           }
@@ -60,6 +62,8 @@ export default defineConfig(({ mode }) => {
             const pathname = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`).pathname;
             const intakeHandler = {
               '/api/intake/session': () => import('./api/intake/session'),
+              '/api/intake/document-upload': () => import('./api/intake/document-upload'),
+              '/api/intake/document-download': () => import('./api/intake/document-download'),
               '/api/intake/recording-upload': () => import('./api/intake/recording-upload'),
               '/api/intake/recording-playback': () => import('./api/intake/recording-playback'),
               '/api/intake/recording-retention': () => import('./api/intake/recording-retention'),

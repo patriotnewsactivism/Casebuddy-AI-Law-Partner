@@ -1,18 +1,34 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Upload, FileText, CheckCircle2, AlertCircle, Loader2, Copy,
+  Upload, FileText, CheckCircle2, AlertCircle, Loader2,
   Scale, ShieldCheck, FileImage, FileArchive, File, Trash2, ArrowRight
 } from 'lucide-react';
 import { getSupabase } from '../services/supabaseClient';
 import { toast } from 'react-toastify';
 
-interface IntakeRecord {
-  id: string;
-  firm_id: string;
-  full_name: string;
-  case_id: string | null;
-  matter_type: string;
+/**
+ * Public document upload for an intake.
+ *
+ * The visitor is anonymous, so this page never touches the database directly:
+ * it asks /api/intake/document-upload (authorized by the unguessable resume
+ * token in the link) for a single-use signed upload URL, uploads the file to
+ * private storage, then has the server attach it to the intake.
+ */
+
+interface IntakeDetails {
+  intakeId: string;
+  fullName: string;
+  matterType: string;
+  documents: UploadedDocument[];
+}
+
+interface UploadedDocument {
+  name: string;
+  mimeType?: string;
+  size?: number;
+  storagePath?: string;
+  uploadedAt?: string;
 }
 
 interface UploadingFile {
@@ -44,9 +60,23 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function uploadApi(body: Record<string, unknown>): Promise<any> {
+  const response = await fetch('/api/intake/document-upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload?.error || 'Upload failed. Please try again.');
+  return payload;
+}
+
 const PublicDocumentUpload: React.FC = () => {
   const { intakeId } = useParams<{ intakeId: string }>();
-  const [intake, setIntake] = useState<IntakeRecord | null>(null);
+  const [searchParams] = useSearchParams();
+  const resumeToken = searchParams.get('t') || '';
+
+  const [intake, setIntake] = useState<IntakeDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<UploadingFile[]>([]);
@@ -55,54 +85,32 @@ const PublicDocumentUpload: React.FC = () => {
 
   useEffect(() => {
     const loadIntake = async () => {
-      const supabase = getSupabase();
-      if (!supabase || !intakeId) {
-        setError('Database not configured');
+      if (!intakeId || !resumeToken) {
+        setError('This upload link is incomplete. Please use the full link from your intake.');
         setLoading(false);
         return;
       }
-
       try {
-        const { data, error: dbError } = await supabase
-          .from('intake_cases')
-          .select('id, firm_id, full_name, case_id, matter_type')
-          .eq('id', intakeId)
-          .maybeSingle();
-
-        if (dbError || !data) {
-          // Fall back to checking localStorage stubs
-          const raw = localStorage.getItem('lexsim_intake_cases') || localStorage.getItem('casebuddy_intakes');
-          const localIntakes = raw ? JSON.parse(raw) : [];
-          const found = localIntakes.find((i: any) => i.id === intakeId || i.intakeId === intakeId);
-          if (found) {
-            setIntake({
-              id: found.id || found.intakeId,
-              firm_id: found.firmId || 'local-firm',
-              full_name: found.fullName || found.intake?.fullName || 'Prospective Client',
-              case_id: found.caseId || null,
-              matter_type: found.matterType || found.intake?.matterType || 'General Inquiry',
-            });
-          } else {
-            setError('Intake request not found');
-          }
-        } else {
-          setIntake(data as IntakeRecord);
-        }
+        const details = await uploadApi({ action: 'details', intakeId, resumeToken });
+        setIntake(details as IntakeDetails);
       } catch (err: any) {
-        setError(err.message || 'Error loading intake details');
+        setError(err?.message || 'This upload link is invalid or has expired.');
       } finally {
         setLoading(false);
       }
     };
-
     loadIntake();
-  }, [intakeId]);
+  }, [intakeId, resumeToken]);
 
   const handleFiles = async (selectedFiles: FileList | File[]) => {
-    if (!intake) return;
+    if (!intake || !intakeId || !resumeToken) return;
     const fileList = Array.from(selectedFiles);
-    
-    // Add files to uploading list
+    const supabase = getSupabase();
+    if (!supabase) {
+      setError('Uploads are unavailable right now. Please call the office so we can collect these directly.');
+      return;
+    }
+
     const newFiles = fileList.map(f => ({
       id: `file_${Math.random().toString(36).slice(2, 9)}`,
       name: f.name,
@@ -111,69 +119,51 @@ const PublicDocumentUpload: React.FC = () => {
       progress: 0,
       status: 'pending' as const,
     }));
-    
+
     setFiles(prev => [...prev, ...newFiles]);
 
-    // Upload each file
     for (let i = 0; i < fileList.length; i++) {
       const file = fileList[i];
       const tracking = newFiles[i];
-      
+
       setFiles(prev => prev.map(f => f.id === tracking.id ? { ...f, status: 'uploading', progress: 20 } : f));
-      
+
       try {
-        const supabase = getSupabase();
-        if (!supabase) throw new Error('Supabase client not available');
+        const grant = await uploadApi({
+          action: 'authorize',
+          intakeId,
+          resumeToken,
+          fileName: file.name,
+          mimeType: file.type,
+          size: file.size,
+        });
 
-        // Look up firm owner's user_id to satisfy not null constraint
-        const { data: member } = await supabase
-          .from('firm_memberships')
-          .select('user_id')
-          .eq('firm_id', intake.firm_id)
-          .limit(1)
-          .maybeSingle();
-
-        const userId = member?.user_id || '00000000-0000-0000-0000-000000000000';
-        const caseId = intake.case_id || intake.id;
-        const safeName = file.name.replace(/[\\/]/g, '_').replace(/[^\w.\-() ]+/g, '_');
-        const storagePath = `${userId}/${caseId}/${Date.now()}-${safeName}`;
-
-        // Upload to storage
         const { error: uploadError } = await supabase.storage
-          .from('case-documents')
-          .upload(storagePath, file, { upsert: true });
-
-        if (uploadError) throw new Error(`Storage upload failed: ${uploadError.message}`);
-        
-        setFiles(prev => prev.map(f => f.id === tracking.id ? { ...f, progress: 60 } : f));
-
-        // Get public URL
-        const { data: publicUrlData } = supabase.storage
-          .from('case-documents')
-          .getPublicUrl(storagePath);
-        const fileUrl = publicUrlData?.publicUrl || null;
-
-        // Insert document record
-        const { error: dbError } = await supabase
-          .from('documents')
-          .insert({
-            case_id: caseId,
-            user_id: userId,
-            name: file.name,
-            file_type: file.type,
-            file_size: file.size,
-            storage_path: storagePath,
-            file_url: fileUrl,
-            status: 'queued',
+          .from(grant.bucket)
+          .uploadToSignedUrl(grant.path, grant.token, file, {
+            contentType: file.type || 'application/octet-stream',
+            upsert: false,
           });
+        if (uploadError) throw new Error(uploadError.message || 'The file did not upload.');
 
-        if (dbError) throw new Error(`DB registration failed: ${dbError.message}`);
+        setFiles(prev => prev.map(f => f.id === tracking.id ? { ...f, progress: 70 } : f));
 
+        const recorded = await uploadApi({
+          action: 'record',
+          intakeId,
+          resumeToken,
+          path: grant.path,
+          fileName: file.name,
+          mimeType: file.type,
+          size: file.size,
+        });
+
+        setIntake(prev => prev ? { ...prev, documents: recorded.documents || prev.documents } : prev);
         setFiles(prev => prev.map(f => f.id === tracking.id ? { ...f, status: 'complete', progress: 100 } : f));
         toast.success(`Successfully uploaded ${file.name}`);
       } catch (err: any) {
         console.error('[PublicDocumentUpload] upload failed:', err);
-        setFiles(prev => prev.map(f => f.id === tracking.id ? { ...f, status: 'error', error: err.message || 'Upload failed' } : f));
+        setFiles(prev => prev.map(f => f.id === tracking.id ? { ...f, status: 'error', error: err?.message || 'Upload failed' } : f));
         toast.error(`Failed to upload ${file.name}`);
       }
     }
@@ -207,6 +197,10 @@ const PublicDocumentUpload: React.FC = () => {
           <p className="text-slate-400 text-sm mt-2 leading-relaxed">
             {error || 'This document upload link is invalid or has expired.'}
           </p>
+          <p className="text-slate-500 text-xs mt-3 leading-relaxed">
+            Your intake itself is safe. If you need to send documents now, reply to your
+            confirmation email or call the office and we'll take them directly.
+          </p>
           <Link to="/" className="mt-6 inline-flex items-center gap-2 text-sm text-gold-400 hover:text-gold-300 font-semibold transition-colors">
             Go to CaseBuddy Law <ArrowRight size={14} />
           </Link>
@@ -233,9 +227,24 @@ const PublicDocumentUpload: React.FC = () => {
           <div className="mb-6">
             <h1 className="text-2xl font-serif font-bold text-white">Upload Case Documents</h1>
             <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-              Hello <strong className="text-slate-200">{intake.full_name}</strong>. Please upload any photos, police reports, medical bills, or legal records for your <span className="text-gold-400 font-semibold">{intake.matter_type}</span> matter.
+              Hello <strong className="text-slate-200">{intake.fullName}</strong>. Please upload any photos, police reports, medical bills, or legal records for your <span className="text-gold-400 font-semibold">{intake.matterType}</span> matter.
             </p>
           </div>
+
+          {intake.documents.length > 0 && (
+            <div className="mb-5 rounded-xl border border-green-500/30 bg-green-500/10 p-3">
+              <p className="text-xs font-semibold text-green-300">
+                {intake.documents.length} document{intake.documents.length === 1 ? '' : 's'} already attached to your intake
+              </p>
+              <ul className="mt-1 space-y-0.5">
+                {intake.documents.slice(-5).map((doc, index) => (
+                  <li key={`${doc.storagePath || doc.name}-${index}`} className="text-[11px] text-slate-400 truncate">
+                    {doc.name}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Drag & Drop Zone */}
           <div
@@ -264,7 +273,7 @@ const PublicDocumentUpload: React.FC = () => {
           {/* File upload progress / listing */}
           {files.length > 0 && (
             <div className="mt-6 space-y-3">
-              <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Uploaded Documents</h3>
+              <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">This session</h3>
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                 {files.map(f => {
                   const FileIcon = getFileIcon(f.type);
@@ -273,19 +282,19 @@ const PublicDocumentUpload: React.FC = () => {
                       <div className="w-8 h-8 rounded-lg bg-slate-900 flex items-center justify-center text-slate-400 shrink-0">
                         <FileIcon size={16} />
                       </div>
-                      
+
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-xs font-semibold text-white truncate">{f.name}</p>
                           <span className="text-[10px] text-slate-500 shrink-0">{formatFileSize(f.size)}</span>
                         </div>
-                        
+
                         {f.status === 'uploading' && (
                           <div className="w-full bg-slate-800 h-1 rounded-full mt-2 overflow-hidden">
                             <div className="bg-violet-500 h-full rounded-full transition-all duration-300" style={{ width: `${f.progress}%` }} />
                           </div>
                         )}
-                        
+
                         {f.status === 'error' && (
                           <p className="text-[10px] text-red-400 mt-1 flex items-center gap-1">
                             <AlertCircle size={10} /> {f.error || 'Upload failed'}
@@ -316,7 +325,7 @@ const PublicDocumentUpload: React.FC = () => {
 
           <div className="mt-8 pt-5 border-t border-slate-800/60 flex items-center justify-between">
             <span className="text-[10px] text-slate-500 flex items-center gap-1">
-              <ShieldCheck size={12} className="text-green-500" /> Encrypted HIPAA &amp; SOC2 compliant
+              <ShieldCheck size={12} className="text-green-500" /> Encrypted &amp; stored privately
             </span>
             <button
               onClick={() => {

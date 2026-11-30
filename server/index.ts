@@ -39,6 +39,8 @@ import aiChatCompletionsHandler from '../api/ai/v1/chat/completions';
 import cronHandler from '../api/cron/index';
 import emailSendHandler from '../api/email/send';
 import intakeSessionHandler from '../api/intake/session';
+import intakeDocumentUploadHandler from '../api/intake/document-upload';
+import intakeDocumentDownloadHandler from '../api/intake/document-download';
 import intakeRecordingUploadHandler from '../api/intake/recording-upload';
 import intakeRecordingPlaybackHandler from '../api/intake/recording-playback';
 import intakeRecordingRetentionHandler from '../api/intake/recording-retention';
@@ -157,6 +159,8 @@ mountEdge('/api/cron/index', cronHandler as any);
 mountEdge('/api/cron', cronHandler as any); // vercel.json rewrite alias
 mountEdge('/api/email/send', emailSendHandler as any);
 mountEdge('/api/intake/session', intakeSessionHandler as any);
+mountEdge('/api/intake/document-upload', intakeDocumentUploadHandler as any);
+mountEdge('/api/intake/document-download', intakeDocumentDownloadHandler as any);
 mountEdge('/api/intake/recording-upload', intakeRecordingUploadHandler as any);
 mountEdge('/api/intake/recording-playback', intakeRecordingPlaybackHandler as any);
 mountEdge('/api/intake/recording-retention', intakeRecordingRetentionHandler as any);
