@@ -59,6 +59,7 @@ const CaseThreadView   = React.lazy(() => import('./components/CaseThread'));
 const DiscoveryManager = React.lazy(() => import('./components/DiscoveryManager'));
 const EvidenceTimeline = React.lazy(() => import('./components/EvidenceTimeline'));
 const BulkDocumentUpload = React.lazy(() => import('./components/BulkDocumentUpload'));
+const PublicDocumentUpload = React.lazy(() => import('./components/PublicDocumentUpload'));
 const ClientPortal     = React.lazy(() => import('./components/ClientPortal'));
 const CasePipeline     = React.lazy(() => import('./components/CasePipeline'));
 const KnowledgeBase     = React.lazy(() => import('./components/KnowledgeBase'));
@@ -85,7 +86,7 @@ import { caseMonitor } from './services/caseMonitor';
 import { orchestrator } from './services/agentOrchestrator';
 import { consolidateMemory } from './services/agentMemory';
 import { OPERATIONAL_AGENTS } from './agents/personas';
-import { flushRetryQueue } from './services/intakeStore';
+import { flushRetryQueue, flushPendingIntakeSaves } from './services/intakeStore';
 import { sweepAbandonedIntakes } from './services/intakeFollowup';
 import { drainAssignmentQueue } from './services/intakeAutoWork';
 import { onCaseCreated, onCaseUpdated } from './services/caseEventHooks';
@@ -593,6 +594,7 @@ const App = () => {
     caseMonitor.start();
     orchestrator.cleanup(); // clean up stale completed workflows
     flushRetryQueue().catch(() => {}); // retry any intakes that failed to save
+    flushPendingIntakeSaves().catch(() => {}); // deliver intakes kept on this device
 
     // Periodic memory consolidation — runs every 6 hours while the app is open
     const consolidationInterval = setInterval(() => {
@@ -656,6 +658,9 @@ const App = () => {
             <Route path="/start" element={<IntakePage />} />
             <Route path="/intake" element={<PublicIntake />} />
             <Route path="/intake/:token" element={<PublicIntake />} />
+            {/* Document upload link Maya gives the caller after intake. Public
+                (no auth); the resume token in the query authorizes it. */}
+            <Route path="/intake/upload/:intakeId" element={<PublicDocumentUpload />} />
             <Route path="/client" element={<ClientPortal />} />
 
             {/* Protected routes — require authentication */}

@@ -17,6 +17,7 @@ import { orchestrator } from '../services/agentOrchestrator';
 import { createWorkflow } from '../services/workflows';
 import { convertIntakeToCase, populateCaseFromIntake, generateEngagementLetter, generateIntakeConfirmation } from '../services/intakePipelineService';
 import { saveIntakeTranscript } from '../services/caseContext';
+import { requestIntakeDocumentUrl, type IntakeDocument } from '../services/intakeDocuments';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const scoreColor = (s: number) =>
@@ -343,6 +344,14 @@ const IntakeInbox: React.FC = () => {
     setIntakes(prev => prev.map(r => r.id === id ? { ...r, status } : r));
   };
 
+  /** Open a document the client uploaded through their intake upload link. */
+  const openDocument = useCallback(async (intakeId: string, doc: IntakeDocument) => {
+    if (!doc.storagePath) return;
+    const url = await requestIntakeDocumentUrl(intakeId, doc.storagePath);
+    if (url) window.open(url, '_blank', 'noopener');
+    else toast.error('That document could not be opened. Sign in again and retry.');
+  }, []);
+
   /**
    * The single intake→case pipeline (used by Accept, Convert, and auto-accept):
    *  1. Build the case from the full intake extraction (rich path) or the
@@ -544,6 +553,9 @@ const IntakeInbox: React.FC = () => {
           </div>
           {intakes.map(intake => {
             const isOpen = expanded === intake.id;
+            const uploadedDocs: IntakeDocument[] = Array.isArray((intake.intake as any)?.documents)
+              ? (intake.intake as any).documents
+              : [];
             const badge  = dispositionBadge[intake.disposition] ?? dispositionBadge.review;
             const agent  = getSpecialistById(intake.recommended_agent_id);
             const isConverted = (cases ?? []).some((c: any) => c.intakeId === intake.id);
@@ -584,6 +596,26 @@ const IntakeInbox: React.FC = () => {
                   <div className="px-5 pb-5 border-t border-slate-800/60 space-y-4 pt-4">
                     {/* Summary */}
                     <p className="text-sm text-slate-300 leading-relaxed">{intake.summary}</p>
+                    {/* Documents the client uploaded through their upload link */}
+                    {uploadedDocs.length > 0 && (
+                      <div className="rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-2.5">
+                        <div className="text-xs text-blue-300 font-semibold mb-1">
+                          Client documents ({uploadedDocs.length})
+                        </div>
+                        <div className="space-y-1">
+                          {uploadedDocs.map((doc, index) => (
+                            <button
+                              key={`${doc.storagePath || doc.name}-${index}`}
+                              onClick={() => void openDocument(intake.id, doc)}
+                              className="flex items-center gap-1.5 text-xs text-slate-300 hover:text-white max-w-full"
+                            >
+                              <Eye size={12} className="shrink-0" />
+                              <span className="truncate">{doc.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     {/* Recommended agent */}
                     {agent && (
                       <div className="flex items-center gap-2 bg-slate-800/60 rounded-xl px-3 py-2.5">

@@ -1,5 +1,5 @@
 import { getSupabase, INTAKE_TABLE, isSupabaseConfigured } from './supabaseClient';
-import { IntakeCase, IntakeData, IntakeScore, IntakeStatus } from '../types';
+import { IntakeCase, IntakeData, IntakeDisposition, IntakeScore, IntakeStatus } from '../types';
 
 /**
  * Resolve the firm an intake belongs to, in order of authority:
@@ -80,7 +80,135 @@ export interface PartialIntakeArgs {
  * intake_cases; this goes through a security-definer RPC keyed on the resume
  * token, which also refuses to reopen an already-completed intake.
  */
-export const saveIntakeProgress = async (args: PartialIntakeArgs): Promise<string | null> => {
+/** What the server reports about the confirmation emails it sent for an intake. */
+export interface IntakeNotificationStatus {
+  clientEmail: 'sent' | 'skipped' | 'failed' | 'unconfigured';
+  clientEmailTo?: string;
+  firmEmail: 'sent' | 'skipped' | 'failed' | 'unconfigured';
+  provider?: string;
+  detail?: string;
+}
+
+export interface IntakeSaveResult {
+  intakeId: string;
+  notifications?: IntakeNotificationStatus;
+}
+
+/**
+ * Durable safety net for the intake itself.
+ *
+ * The voice flow saves through the server, and an intake that never reaches it
+ * used to exist only in React state — one closed tab and the caller's whole
+ * conversation was gone. A failed terminal save is now kept on this device and
+ * replayed until the server accepts it, so an intake can be delayed but never
+ * lost.
+ */
+const PENDING_SAVES_KEY = 'casebuddy_intake_pending_saves';
+
+interface PendingSave {
+  resumeToken: string;
+  publicToken: string;
+  completion: PartialIntakeArgs['completion'];
+  payload: Record<string, unknown>;
+  queuedAt: number;
+  attempts: number;
+}
+
+const loadPendingSaves = (): PendingSave[] => {
+  try { return JSON.parse(localStorage.getItem(PENDING_SAVES_KEY) || '[]'); } catch { return []; }
+};
+
+const savePendingSaves = (rows: PendingSave[]): void => {
+  try { localStorage.setItem(PENDING_SAVES_KEY, JSON.stringify(rows.slice(-50))); } catch { /* storage full */ }
+};
+
+const localRowFromPayload = (payload: Record<string, any>, firmId?: string): IntakeCase => {
+  const disposition = (payload.disposition as IntakeDisposition) || 'review';
+  return {
+    id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    created_at: new Date().toISOString(),
+    firm_id: resolveIntakeFirmIdOrNull(firmId) || '',
+    full_name: String(payload.full_name || 'Prospective Client'),
+    contact: String(payload.contact || ''),
+    matter_type: String(payload.matter_type || 'General Inquiry'),
+    jurisdiction: String(payload.jurisdiction || ''),
+    summary: String(payload.summary || ''),
+    score: Number(payload.score) || 0,
+    disposition,
+    status: dispositionToStatus(disposition),
+    recommended_department: String(payload.recommended_department || ''),
+    recommended_agent_id: String(payload.recommended_agent_id || ''),
+    urgency: (payload.urgency as IntakeCase['urgency']) || 'medium',
+    intake: (payload.intake as IntakeData) || ({} as IntakeData),
+    score_detail: (payload.score_detail as IntakeScore) || ({} as IntakeScore),
+    transcript: Array.isArray(payload.transcript) ? payload.transcript : [],
+    completion_state: 'complete',
+    last_activity_at: new Date().toISOString(),
+  };
+};
+
+/** Keep a copy of an intake the server could not take yet. */
+const keepLocally = (
+  args: PartialIntakeArgs,
+  payload: Record<string, unknown>,
+  publicToken: string,
+): void => {
+  const entry: PendingSave = {
+    resumeToken: args.resumeToken,
+    publicToken,
+    completion: args.completion,
+    payload,
+    queuedAt: Date.now(),
+    attempts: 0,
+  };
+  savePendingSaves([...loadPendingSaves().filter(e => e.resumeToken !== args.resumeToken), entry]);
+
+  const row = localRowFromPayload(payload, args.firmId);
+  row.resume_token = args.resumeToken;
+  saveLocal([row, ...loadLocal().filter(r => r.resume_token !== args.resumeToken)]);
+};
+
+/**
+ * Replay intakes that were kept on this device because the server was
+ * unreachable. Runs on app start, next to the other retry queues.
+ */
+export const flushPendingIntakeSaves = async (): Promise<number> => {
+  const pending = loadPendingSaves();
+  if (pending.length === 0) return 0;
+
+  const remaining: PendingSave[] = [];
+  let flushed = 0;
+
+  for (const entry of pending) {
+    const expired = Date.now() - entry.queuedAt > 14 * 24 * 60 * 60 * 1000;
+    if (entry.attempts >= 25 || expired) continue; // stays visible in the local intake list
+    try {
+      const response = await fetch('/api/intake/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(entry.publicToken ? { 'X-Intake-Token': entry.publicToken } : {}),
+        },
+        body: JSON.stringify({
+          resumeToken: entry.resumeToken,
+          completion: entry.completion,
+          publicToken: entry.publicToken || undefined,
+          payload: entry.payload,
+        }),
+      });
+      if (!response.ok) throw new Error(`status ${response.status}`);
+      flushed++;
+    } catch {
+      remaining.push({ ...entry, attempts: entry.attempts + 1 });
+    }
+  }
+
+  savePendingSaves(remaining);
+  if (flushed > 0) console.info(`[intakeStore] delivered ${flushed} locally kept intake(s)`);
+  return flushed;
+};
+
+export const saveIntakeProgressDetailed = async (args: PartialIntakeArgs): Promise<IntakeSaveResult> => {
   const intake = args.intake || {};
   const payload: Record<string, unknown> = {
     full_name: intake.fullName || '',
@@ -124,16 +252,32 @@ export const saveIntakeProgress = async (args: PartialIntakeArgs): Promise<strin
     });
   } catch (error) {
     console.warn('[intakeStore] intake session endpoint unavailable:', error);
-    throw new IntakePersistenceError('The intake service is temporarily unreachable. Please check your connection and try again.');
+    keepLocally(args, payload, publicToken);
+    throw new IntakePersistenceError(
+      'This intake is saved on this device, but it has not reached the firm yet because the intake service is unreachable. It will retry automatically.',
+    );
   }
 
-  const result = await response.json().catch(() => ({})) as { intakeId?: string; error?: string };
+  const result = await response.json().catch(() => ({})) as {
+    intakeId?: string;
+    error?: string;
+    notifications?: IntakeNotificationStatus;
+  };
   if (!response.ok || !result.intakeId) {
     console.warn('[intakeStore] saveIntakeProgress failed:', result.error || response.status);
-    throw new IntakePersistenceError(result.error || 'The intake could not be saved. Please try again.');
+    keepLocally(args, payload, publicToken);
+    throw new IntakePersistenceError(
+      result.error
+        ? `This intake is saved on this device, but the firm could not receive it yet: ${result.error}`
+        : 'This intake is saved on this device, but it has not reached the firm yet. It will retry automatically.',
+    );
   }
-  return result.intakeId;
+  return { intakeId: result.intakeId, notifications: result.notifications };
 };
+
+/** Backwards-compatible wrapper for callers that only need the intake id. */
+export const saveIntakeProgress = async (args: PartialIntakeArgs): Promise<string | null> =>
+  (await saveIntakeProgressDetailed(args)).intakeId;
 
 /** Reload a caller's own partial intake so Maya can continue where she left off. */
 export const resumeIntake = async (resumeToken: string) => {
@@ -330,25 +474,20 @@ export const submitIntake = async (args: SubmitIntakeArgs): Promise<IntakeCase> 
   // missing VITE_FIRM_ID can never silently strand a valid intake in the
   // browser's local retry queue.
   if (supabase) {
-    try {
-      const intakeId = await saveIntakeProgress({
-        resumeToken: newResumeToken(),
-        firmId: args.firmId,
-        completion: 'complete',
-        intake: args.intake,
-        score: args.score,
-        transcript: args.transcript,
-        clientInviteId: args.clientInviteId,
-      });
-      if (!intakeId) throw new IntakePersistenceError();
-      const saved = { ...row, id: intakeId };
-      saveLocal([saved, ...loadLocal().filter(r => r.id !== intakeId)]);
-      return saved;
-    } catch (error) {
-      saveRetryQueue([row, ...loadRetryQueue()]);
-      saveLocal([row, ...loadLocal()]);
-      throw error;
-    }
+    // saveIntakeProgressDetailed keeps a durable copy on this device when the
+    // server cannot take the intake, so nothing is queued twice here.
+    const { intakeId } = await saveIntakeProgressDetailed({
+      resumeToken: newResumeToken(),
+      firmId: args.firmId,
+      completion: 'complete',
+      intake: args.intake,
+      score: args.score,
+      transcript: args.transcript,
+      clientInviteId: args.clientInviteId,
+    });
+    const saved = { ...row, id: intakeId };
+    saveLocal([saved, ...loadLocal().filter(r => r.id !== intakeId)]);
+    return saved;
   }
 
   // An intake with no resolvable firm must never be invented into a random
