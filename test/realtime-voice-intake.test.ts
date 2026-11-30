@@ -318,7 +318,9 @@ describe('voice contact capture guardrails', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('saves through the server route without requiring a browser firm id', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ intakeId: '66666666-6666-6666-6666-666666666666' }, 201));
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      jsonResponse({ intakeId: '66666666-6666-6666-6666-666666666666' }, 201),
+    );
     vi.stubGlobal('fetch', fetchMock);
     vi.stubGlobal('window', { location: { pathname: '/intake/firm-link-token' } });
 
