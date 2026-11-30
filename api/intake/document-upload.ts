@@ -1,4 +1,4 @@
-import { clientIp, INTAKE_DOCUMENT_BUCKET, intakeCors, intakeServiceClient, json, resolveIntakeRoute, takeIntakeRateSlot } from './_shared';
+import { clientIp, INTAKE_DOCUMENT_BUCKET, intakeCors, intakeServiceClient, json, takeIntakeRateSlot } from './_shared';
 
 export const config = { runtime: 'edge' };
 
@@ -10,6 +10,11 @@ export const config = { runtime: 'edge' };
  * intake_cases or write to storage directly — RLS denies it. The server
  * verifies the intake by its unguessable resume token and hands back a
  * single-use signed upload URL, exactly like the recording path.
+ *
+ * The intake row itself is the authority here: it already carries the
+ * receiving firm, so the link does not need (and never carried) the firm's
+ * public intake token. Requiring one broke every upload link in a
+ * multi-firm deployment.
  */
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -56,16 +61,10 @@ export default async function handler(req: Request): Promise<Response> {
   const action = asString(body?.action, 20) || 'authorize';
   const intakeId = asString(body?.intakeId, 64);
   const resumeToken = asString(body?.resumeToken, 128);
-  const intakeToken = asString(req.headers.get('X-Intake-Token') || body?.publicToken, 128) || null;
 
   if (!intakeId || resumeToken.length < 16) {
     return json(req, { error: 'This upload link is incomplete. Please use the link we gave you.' }, 400);
   }
-
-  let route;
-  try { route = await resolveIntakeRoute(intakeToken); }
-  catch { return json(req, { error: 'Document upload is temporarily unavailable.' }, 503); }
-  if (!route) return json(req, { error: 'A valid CaseBuddy intake link is required.' }, 401);
 
   const supabase = intakeServiceClient();
   const { data: intake, error: intakeError } = await supabase
@@ -76,11 +75,12 @@ export default async function handler(req: Request): Promise<Response> {
     .maybeSingle();
 
   if (intakeError) return json(req, { error: 'Could not verify this upload link.' }, 503);
-  if (!intake || String((intake as IntakeRow).firm_id) !== route.firmId) {
+  if (!intake) {
     return json(req, { error: 'This upload link is invalid or has expired.' }, 403);
   }
 
   const row = intake as IntakeRow;
+  const firmId = String(row.firm_id);
   const intakeData = (row.intake && typeof row.intake === 'object' ? row.intake : {}) as Record<string, any>;
   const existing: any[] = Array.isArray(intakeData.documents) ? intakeData.documents : [];
 
@@ -106,7 +106,7 @@ export default async function handler(req: Request): Promise<Response> {
       return json(req, { error: 'That file type is not supported. Try a PDF, photo, or Word document.' }, 415);
     }
 
-    const path = `${route.firmId}/${row.id}/documents/${crypto.randomUUID()}.${ext}`;
+    const path = `${firmId}/${row.id}/documents/${crypto.randomUUID()}.${ext}`;
     const { data: grant, error: grantError } = await supabase.storage
       .from(INTAKE_DOCUMENT_BUCKET)
       .createSignedUploadUrl(path, { upsert: false });
@@ -124,7 +124,7 @@ export default async function handler(req: Request): Promise<Response> {
     const fileName = asString(body?.fileName, 200);
     const mimeType = asString(body?.mimeType, 120).toLowerCase();
     const size = Math.max(0, Number(body?.size) || 0);
-    const expectedPrefix = `${route.firmId}/${row.id}/documents/`;
+    const expectedPrefix = `${firmId}/${row.id}/documents/`;
 
     if (!path.startsWith(expectedPrefix) || path.includes('..')) {
       return json(req, { error: 'That upload does not belong to this intake.' }, 400);
@@ -148,7 +148,7 @@ export default async function handler(req: Request): Promise<Response> {
         last_activity_at: new Date().toISOString(),
       })
       .eq('id', row.id)
-      .eq('firm_id', route.firmId);
+      .eq('firm_id', firmId);
 
     if (updateError) {
       console.error('[intake/document-upload] could not record upload:', updateError.message);
