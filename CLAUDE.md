@@ -119,6 +119,13 @@ Browser voice sessions obtain a short-lived Deepgram bearer token from:
 
 The browser must never receive the underlying permanent Deepgram API key.
 Vercel and Netlify implementations must maintain the same response contract.
+Deepgram only mints those temporary tokens for a Member-level API key. When
+the server key is project-scoped (or the broker is unreachable), the hook falls
+back to the same-origin relay at `/api/voice/deepgram-agent`
+(`api/voice/deepgram-agent.ts`, mounted in `server/index.ts` and the Vite dev
+middleware), which opens the provider socket with the server-held key. Vercel
+and Netlify cannot hold that WebSocket, so those deployments still need a
+Member-level key.
 
 `hooks/useDeepgramVoiceAgent.ts` authenticates the Deepgram Agent WebSocket
 with the temporary bearer token.

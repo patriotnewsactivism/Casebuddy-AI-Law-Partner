@@ -135,6 +135,23 @@ interface VoiceCredential {
   tokenType: 'bearer';
 }
 
+/**
+ * A voice-credential broker failure. The HTTP status is kept so the caller can
+ * tell "you may not use voice" (401/403) apart from "the server key cannot mint
+ * browser tokens" — the latter is recoverable through the server-side relay.
+ */
+export class VoiceCredentialError extends Error {
+  readonly status: number;
+  readonly reason?: string;
+
+  constructor(message: string, status: number, reason?: string) {
+    super(message);
+    this.name = 'VoiceCredentialError';
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
 /** Fetch a short-lived voice token. There is intentionally no VITE_* fallback. */
 const fetchVoiceCredential = async (publicEndpoint = false): Promise<VoiceCredential> => {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -176,7 +193,7 @@ const fetchVoiceCredential = async (publicEndpoint = false): Promise<VoiceCreden
     // voice outage from the intake screen itself, without server-log access.
     // It is operational state, never credential material.
     const message = detail || 'Could not retrieve voice credentials.';
-    throw new Error(reason ? `${message} [${reason}]` : message);
+    throw new VoiceCredentialError(reason ? `${message} [${reason}]` : message, response.status, reason || undefined);
   }
 
   const data = await response.json() as { deepgramKey?: string; tokenType?: string };
@@ -385,16 +402,31 @@ export function useDeepgramVoiceAgent(
     setTranscript([]);
 
     const opts = optsRef.current;
-    let voiceToken: string;
+    let credential: VoiceCredential | null = null;
+    let credentialProblem: string | null = null;
     try {
-      const credential = await fetchVoiceCredential(opts.publicEndpoint ?? false);
-      voiceToken = credential.token;
+      credential = await fetchVoiceCredential(opts.publicEndpoint ?? false);
       outputRateRef.current = OUTPUT_RATE;
       setOutputSampleRate(OUTPUT_RATE);
     } catch (credentialError) {
-      setError(credentialError instanceof Error ? credentialError.message : 'Could not retrieve voice credentials.');
-      setStatus('error');
-      return;
+      const status = credentialError instanceof VoiceCredentialError ? credentialError.status : 0;
+      const message = credentialError instanceof Error
+        ? credentialError.message
+        : 'Could not retrieve voice credentials.';
+
+      // 401/403 means this caller may not use voice at all — the relay must not
+      // become a way around that. Every other failure means the server's
+      // Deepgram key simply cannot mint browser tokens (Deepgram only issues
+      // them to Member-level keys), so the same call is carried by our own
+      // server-side relay instead.
+      if (status === 401 || status === 403) {
+        setError(message);
+        setStatus('error');
+        return;
+      }
+      credentialProblem = message;
+      outputRateRef.current = OUTPUT_RATE;
+      setOutputSampleRate(OUTPUT_RATE);
     }
 
     try {
@@ -438,8 +470,13 @@ export function useDeepgramVoiceAgent(
         }
       }
 
-      // Temporary Deepgram JWTs authenticate with the Bearer scheme.
-      const ws = new WebSocket(AGENT_WS_URL, ['bearer', voiceToken]);
+      // Temporary Deepgram JWTs authenticate with the Bearer scheme. Without
+      // one, the call is relayed through our own origin, which holds the key.
+      const ws = credential
+        ? new WebSocket(AGENT_WS_URL, ['bearer', credential.token])
+        : new WebSocket(
+            `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/api/voice/deepgram-agent`
+          );
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 
@@ -521,7 +558,9 @@ export function useDeepgramVoiceAgent(
       };
 
       ws.onerror = () => {
-        setError('The voice line hit an error. Please try again.');
+        setError(credential
+          ? 'The voice line hit an error. Please try again.'
+          : `The voice line could not connect.${credentialProblem ? ` (${credentialProblem})` : ''}`);
         setStatus('error');
       };
       ws.onclose = () => {
