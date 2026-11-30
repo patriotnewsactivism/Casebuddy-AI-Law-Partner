@@ -2,6 +2,13 @@
 
 _Pass 1 — 2026-09-04_
 
+> **Post-audit changes (2026-11-30).** `components/IntercomPanel.tsx`,
+> `components/FirmReception.tsx`, and `components/FloatingVoiceButton.tsx` were
+> removed in the voice refactor; `components/FirmPhone.tsx` is now the single
+> firm call surface (`/app/firm`). Rows below that name the removed components
+> describe the code as it stood on 2026-09-04. Automated tests now exist for
+> the realtime voice intake suite (`npm test`).
+
 ## Purpose and scope
 
 This is Phase 0 of the CaseBuddy production-readiness program: a verified
@@ -75,5 +82,6 @@ authored from scratch.
    named as non-negotiable product rules.
 2. Do not mark any row "production-ready" without: an authenticated,
    tenant-scoped path from UI → API → DB; error handling; and at least a
-   manual end-to-end verification note (automated tests do not exist yet —
-   see `docs/TEST_MATRIX.md`, to be created when Phase 14 begins).
+   manual end-to-end verification note. Automated coverage currently exists
+   only for the realtime voice intake suite (`test/`, `npm test`); broader
+   coverage remains a Phase 14 goal.

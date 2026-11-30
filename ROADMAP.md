@@ -1,26 +1,31 @@
 # CaseBuddy Implementation Roadmap
 
+> **Historical planning record.** This document preserves the original feature
+> roadmap and is not a statement of current status. Several items marked below
+> as missing (persistent storage, backend persistence, authentication) have
+> since shipped. For current status see
+> [`IMPLEMENTATION_STATUS.md`](./IMPLEMENTATION_STATUS.md) and
+> [`docs/FEATURE_AUDIT.md`](./docs/FEATURE_AUDIT.md).
+
 This document outlines the features needed to make CaseBuddy the premier AI-powered trial preparation platform.
 
 ## Current Status
 
-### ✅ Implemented Core Features
-- Dashboard with case analytics
-- Case management (CRUD operations)
-- Document upload and AI analysis
-- Witness Lab (text-based cross-examination)
-- Trial Simulator (live voice with 2-way audio)
-- Strategy Room (AI insights with thinking models)
-- Drafting Assistant (AI document generation)
-- Settings (API configuration, data export)
+Current platform status is maintained in `IMPLEMENTATION_STATUS.md`. In short:
 
-### ⚠️ Partially Implemented
-- User profile (UI only, no backend)
-- Theme customization (UI placeholder)
-- Auto-save (disabled)
+- **Implemented:** dashboard and case files, intake and public intake, evidence
+  vault and discovery, OCR/transcription/media, drafting, deadlines/calendar/
+  case pipeline, witness and deposition prep, trial and jury simulation, client
+  portal, AI team and firm phone, mail room, billing/payments, growth/analytics,
+  connected apps, and export/import.
+- **Foundation:** Supabase Auth/Postgres/RLS/Storage, server-side provider
+  credentials, a Vitest suite for realtime voice intake, and a build-level
+  client-secret scan.
+- **Ongoing:** discovery consolidation, client-portal hardening, broader test
+  coverage, and production verification of each workflow against canonical
+  matter data.
 
-### ❌ Not Yet Implemented
-Everything below in this roadmap...
+The tiered sections below are the original plan of record.
 
 ---
 

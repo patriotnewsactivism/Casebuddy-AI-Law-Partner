@@ -12,6 +12,12 @@ Severity: **P0** = exploitable now, confidentiality/financial/integrity
 impact. **P1** = real defect or fragile architecture, not currently
 exploitable or lower blast radius. **P2** = hygiene/process gap.
 
+> **Update (2026-11-30).** The voice surface named in SEC-4
+> (`components/IntercomPanel.tsx`) was subsequently removed in the voice
+> refactor; `components/FirmPhone.tsx` is now the single firm call surface.
+> The finding and fix below remain accurate for the code as it stood at the
+> time.
+
 ---
 
 ## SEC-1 (P0, FIXED) — Anonymous outbound email relay

@@ -53,8 +53,10 @@ A document ingested once should be usable by Discovery, Ask CaseBuddy, Research,
 
 ### Web application
 
-- React + TypeScript
+- React 19 + TypeScript + Vite
 - Vercel for the primary web application, CDN, and short-lived API endpoints
+- Netlify Functions and a long-running Node adapter (`server/index.ts`) provide
+  equivalent secondary deployment paths
 - Browser receives public configuration only; permanent provider credentials remain server-side
 
 ### Canonical backend

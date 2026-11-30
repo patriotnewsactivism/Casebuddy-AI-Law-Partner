@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 > **Synchronization rule:** `QWEN.md`, `AGENTS.md`, and `CLAUDE.md` describe the
 > same architecture. Update all three together when the architecture changes.
-> This version was synchronized on 2026-09-04.
+> This version was synchronized on 2026-11-30.
 
 ## Project Overview
 
@@ -19,6 +19,7 @@ Core stack:
 - Supabase PostgreSQL + Auth + RLS + Realtime
 - Vercel server/API deployment
 - Netlify as a secondary deployment target
+- Railway / long-running Node adapter (`server/index.ts`, `npm start`)
 - Supabase Edge Functions for database-adjacent background work
 
 Operating modes:
@@ -40,13 +41,16 @@ overlapping or seemingly redundant code as dead, check
 ## Commands
 
 ```bash
-npm install
+npm install                 # Node.js 22+ (package.json engines)
 npm run dev                 # Vite dev server, port 5000
+npm test                    # Vitest suite (test/realtime-voice-intake.test.ts)
 npm run typecheck           # full legacy repository typecheck
 npm run typecheck:security  # security-critical changed surface
-npm run build               # security typecheck + Vite build + emitted-bundle secret scan
+npm run typecheck:server    # Node server adapter typecheck
+npm run build               # security + server typecheck, Vite build, secret scan, server bundle
 npm run verify:security     # same security build gate
-npm run preview
+npm run preview             # preview the production build
+npm start                   # run the built Node server (after npm run build)
 ```
 
 `npm run build` is the deployment gate. Do not bypass a failed secret scan to
@@ -130,8 +134,9 @@ person to `personas.ts` makes them callable. Calls run through
 case attached.
 
 There is one phone surface. The legacy `IntercomPanel`, `FirmReception`, and
-`FloatingVoiceButton` duplicates were removed; `/app/intercom` and
-`/app/legal-team` redirect into the tabbed AI hub (`/app/ai-team`).
+`FloatingVoiceButton` duplicates were removed; `/app/intercom` redirects to the
+Firm Phone directory (`/app/firm`), and `/app/legal-team` redirects into the
+tabbed AI hub (`/app/ai-team?tab=specialists`).
 
 ## AI Service Layer
 
@@ -235,8 +240,9 @@ status, user, and authentication loading state.
 - Use shared error/retry utilities for provider/network workflows.
 - Prefer comments that explain non-obvious constraints, especially security
   boundaries.
-- There is no mature automated test suite; preview verification and focused
-  build/type/security gates are important.
+- Automated coverage is currently focused on the realtime voice intake suite
+  (`npm test`); preview verification and focused build/type/security gates
+  remain important.
 
 ## Security Verification
 
