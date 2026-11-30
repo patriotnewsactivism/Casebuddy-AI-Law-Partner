@@ -70,8 +70,84 @@ export async function handleClientStream(
   session.clientWs = clientWs;
   console.log(`[client-stream] client connected to session ${sessionId.slice(0, 8)}…`);
 
+  // The browser starts streaming the moment its socket opens, which is before
+  // the upstream model has finished its handshake. Hold the caller's audio here
+  // and flush it the instant the session is ready — dropping it would cost the
+  // caller their first sentence.
+  let liveHandle: LiveConnectionHandle | null = null;
+  let upstreamReady = false;
+  const pendingAudio: string[] = [];
+  const MAX_PENDING_AUDIO = 100; // ~2 s of 20 ms frames
+
+  const sendCallerAudio = (audioBase64: string) => {
+    if (liveHandle && upstreamReady) {
+      liveHandle.sendRealtimeInput([{ mimeType: 'audio/pcm;rate=24000', data: audioBase64 }]);
+      return;
+    }
+    pendingAudio.push(audioBase64);
+    if (pendingAudio.length > MAX_PENDING_AUDIO) pendingAudio.shift();
+  };
+
+  // ── Client WebSocket handlers ────────────────────────────────────────────
+  // Registered before the upstream connect so nothing the caller says during
+  // the handshake is lost.
+
+  clientWs.on('message', (data: any) => {
+    touchSession(sessionId);
+
+    // Binary = audio from browser (24kHz 16-bit PCM)
+    if (data instanceof Buffer || data instanceof ArrayBuffer) {
+      sendCallerAudio(Buffer.from(data).toString('base64'));
+      return;
+    }
+
+    // Text = JSON commands from browser
+    try {
+      const msg = JSON.parse(typeof data === 'string' ? data : data.toString());
+
+      if (msg.type === 'interrupt') {
+        // Barge-in: tell provider to stop generating
+        if (liveHandle && upstreamReady && liveHandle.ws && liveHandle.ws.readyState === 1) {
+          liveHandle.ws.send(JSON.stringify({
+            clientContent: { turnComplete: true },
+          }));
+        }
+        return;
+      }
+
+      if (msg.type === 'text' && msg.content) {
+        // Text input alongside audio (accessibility)
+        addTranscriptSegment(sessionId, 'caller', msg.content, true);
+        if (liveHandle && upstreamReady && liveHandle.ws && liveHandle.ws.readyState === 1) {
+          liveHandle.ws.send(JSON.stringify({
+            clientContent: {
+              turns: [{ role: 'user', parts: [{ text: msg.content }] }],
+              turnComplete: true,
+            },
+          }));
+        }
+        return;
+      }
+    } catch {
+      // Not JSON, ignore
+    }
+  });
+
+  clientWs.on('close', () => {
+    console.log(`[client-stream] client disconnected from session ${sessionId.slice(0, 8)}…`);
+    // Close upstream
+    if (liveHandle) liveHandle.close(1000, 'Client disconnected');
+    // Trigger post-call synthesis if not already triggered
+    runPostCallSynthesis(sessionId).catch(err =>
+      console.error('[client-stream] post-call synthesis failed:', err),
+    );
+  });
+
+  clientWs.on('error', (err: Error) => {
+    console.warn('[client-stream] client error:', err.message);
+  });
+
   // Open upstream Gemini WebSocket with 3.1 Live primary and 2.5 Live fallback
-  let liveHandle: LiveConnectionHandle;
   try {
     liveHandle = await connectGeminiLiveWithFallback({
       systemInstruction: session.systemInstruction,
@@ -184,7 +260,7 @@ export async function handleClientStream(
         }
 
         // Return tool results back to Gemini Live
-        liveHandle.sendToolResponse(toolResponses);
+        liveHandle?.sendToolResponse(toolResponses);
       },
       onClose: (code, reason) => {
         console.log(`[client-stream] upstream closed for ${sessionId.slice(0, 8)}… code=${code}`);
@@ -205,6 +281,19 @@ export async function handleClientStream(
     });
 
     session.providerWs = liveHandle.ws;
+
+    if (clientWs.readyState !== 1) {
+      // The caller hung up while the model was warming up.
+      liveHandle.close(1000, 'Client disconnected during setup');
+      return;
+    }
+
+    upstreamReady = true;
+
+    // Replay whatever the caller said while the model was warming up.
+    for (const chunk of pendingAudio.splice(0)) {
+      liveHandle.sendRealtimeInput([{ mimeType: 'audio/pcm;rate=24000', data: chunk }]);
+    }
   } catch (err) {
     console.error('[client-stream] failed to connect to Gemini Live engine:', err);
     clientWs.send(JSON.stringify({ type: 'error', message: 'Voice service unavailable.' }));
@@ -212,64 +301,4 @@ export async function handleClientStream(
     return;
   }
 
-  // ── Client WebSocket handlers ────────────────────────────────────────────
-
-  clientWs.on('message', (data: any) => {
-    touchSession(sessionId);
-
-    // Binary = audio from browser (24kHz 16-bit PCM)
-    if (data instanceof Buffer || data instanceof ArrayBuffer) {
-      const audioBase64 = Buffer.from(data).toString('base64');
-      liveHandle.sendRealtimeInput([{
-        mimeType: 'audio/pcm;rate=24000',
-        data: audioBase64,
-      }]);
-      return;
-    }
-
-    // Text = JSON commands from browser
-    try {
-      const msg = JSON.parse(typeof data === 'string' ? data : data.toString());
-
-      if (msg.type === 'interrupt') {
-        // Barge-in: tell provider to stop generating
-        if (liveHandle.ws && liveHandle.ws.readyState === 1) {
-          liveHandle.ws.send(JSON.stringify({
-            clientContent: { turnComplete: true },
-          }));
-        }
-        return;
-      }
-
-      if (msg.type === 'text' && msg.content) {
-        // Text input alongside audio (accessibility)
-        addTranscriptSegment(sessionId, 'caller', msg.content, true);
-        if (liveHandle.ws && liveHandle.ws.readyState === 1) {
-          liveHandle.ws.send(JSON.stringify({
-            clientContent: {
-              turns: [{ role: 'user', parts: [{ text: msg.content }] }],
-              turnComplete: true,
-            },
-          }));
-        }
-        return;
-      }
-    } catch {
-      // Not JSON, ignore
-    }
-  });
-
-  clientWs.on('close', () => {
-    console.log(`[client-stream] client disconnected from session ${sessionId.slice(0, 8)}…`);
-    // Close upstream
-    liveHandle.close(1000, 'Client disconnected');
-    // Trigger post-call synthesis if not already triggered
-    runPostCallSynthesis(sessionId).catch(err =>
-      console.error('[client-stream] post-call synthesis failed:', err),
-    );
-  });
-
-  clientWs.on('error', (err: Error) => {
-    console.warn('[client-stream] client error:', err.message);
-  });
 }

@@ -77,6 +77,12 @@ export async function handleTwilioMedia(twilioWs: any): Promise<void> {
   let liveHandle: LiveConnectionHandle | null = null;
   let markCounter = 0;
 
+  // Caller audio that arrives before the model finishes its handshake. Without
+  // this the caller's first sentence — usually the whole reason they called —
+  // is dropped on the floor while the upstream socket opens.
+  const pendingCallerAudio: string[] = [];
+  const MAX_PENDING_CALLER_AUDIO = 100; // ~2 s of 20 ms Twilio frames
+
   const firmId = (process.env.CASEBUDDY_CANONICAL_FIRM_ID || process.env.VITE_FIRM_ID || '').trim();
 
   twilioWs.on('message', async (data: any) => {
@@ -152,6 +158,12 @@ export async function handleTwilioMedia(twilioWs: any): Promise<void> {
                 addTranscriptSegment(sessionId, 'agent', part.text, true);
               }
             }
+
+            // Barge-in: the model was interrupted, so drop audio already queued
+            // for the caller instead of letting it play over them.
+            if (content.interrupted && streamSid && twilioWs.readyState === 1) {
+              twilioWs.send(JSON.stringify({ event: 'clear', streamSid }));
+            }
           },
           onToolCall: async (toolCall) => {
             touchSession(sessionId);
@@ -189,6 +201,11 @@ export async function handleTwilioMedia(twilioWs: any): Promise<void> {
         });
 
         session.providerWs = liveHandle.ws;
+
+        // Flush whatever the caller said during the handshake.
+        for (const chunk of pendingCallerAudio.splice(0)) {
+          liveHandle.sendRealtimeInput([{ mimeType: 'audio/pcm;rate=24000', data: chunk }]);
+        }
       } catch (err) {
         console.error('[twilio-media] failed to open upstream Live connection:', err);
       }
@@ -199,16 +216,20 @@ export async function handleTwilioMedia(twilioWs: any): Promise<void> {
     if (event === 'media' && msg.media?.payload) {
       touchSession(sessionId);
 
-      if (liveHandle && liveHandle.isReady) {
-        // Decode Twilio μ-law → 16-bit PCM 8kHz → upsample to 24kHz
-        const pcm8k = decodeTwilioPayload(msg.media.payload);
-        const pcm24k = resample8kTo24k(pcm8k);
-        const audioBase64 = Buffer.from(pcm24k.buffer).toString('base64');
+      // Decode Twilio μ-law → 16-bit PCM 8kHz → upsample to 24kHz
+      const pcm8k = decodeTwilioPayload(msg.media.payload);
+      const pcm24k = resample8kTo24k(pcm8k);
+      const audioBase64 = Buffer.from(pcm24k.buffer).toString('base64');
 
+      if (liveHandle && liveHandle.isReady) {
         liveHandle.sendRealtimeInput([{
           mimeType: 'audio/pcm;rate=24000',
           data: audioBase64,
         }]);
+      } else {
+        // Upstream is still warming up: hold the audio and flush it on ready.
+        pendingCallerAudio.push(audioBase64);
+        if (pendingCallerAudio.length > MAX_PENDING_CALLER_AUDIO) pendingCallerAudio.shift();
       }
       return;
     }

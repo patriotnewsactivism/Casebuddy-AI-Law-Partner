@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getSession } from '../services/authService';
 import { isSupabaseConfigured } from '../services/supabaseClient';
+import { createLevelReporter, createVoiceOutputContext, startVoiceCapture, type VoiceCapture } from '../utils/voiceAudio';
 
 // Live voice pipeline:
 //   Deepgram Voice Agent (ears + managed LLM + Aura-2 mouth)
@@ -22,7 +23,15 @@ const OUTPUT_RATE = 24000;
 const LISTEN_MODEL = 'flux-general-en';
 const EOT_THRESHOLD = 0.8;
 const EOT_TIMEOUT_MS = 8000;
-const BARGE_FADE_MS = 90;
+// Short fades only: long ones keep the agent's voice audible after the caller
+// has already started talking over it.
+const BARGE_FADE_MS = 50;
+// How long caller speech must persist before we treat it as a barge-in. Every
+// millisecond here is time the agent keeps talking over the caller.
+const BARGE_IN_DELAY_MS = 60;
+// Playback lead for the very first chunk of a reply. This is pure added
+// latency, so it is only enough to avoid an audible click on the first sample.
+const FIRST_CHUNK_LEAD_S = 0.02;
 
 const MAYA_PROCEDURE_GUARD = `
 NON-NEGOTIABLE MAYA INTAKE PROCEDURE:
@@ -231,8 +240,7 @@ export function useDeepgramVoiceAgent(
   const inputCtxRef = useRef<AudioContext | null>(null);
   const outputCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const captureRef = useRef<VoiceCapture | null>(null);
   const outGainRef = useRef<GainNode | null>(null);
   const mixDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mixMicSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -244,6 +252,8 @@ export function useDeepgramVoiceAgent(
 
   const optsRef = useRef(options);
   optsRef.current = options;
+
+  const reportInputLevel = useMemo(() => createLevelReporter(setInputLevel), []);
 
   const clearPlayback = useCallback(() => {
     const outputCtx = outputCtxRef.current;
@@ -270,14 +280,12 @@ export function useDeepgramVoiceAgent(
   }, []);
 
   const stop = useCallback(() => {
-    try { processorRef.current?.disconnect(); } catch { /* noop */ }
-    try { sourceRef.current?.disconnect(); } catch { /* noop */ }
+    try { captureRef.current?.stop(); } catch { /* noop */ }
     try { mixMicSrcRef.current?.disconnect(); } catch { /* noop */ }
     try { mixDestRef.current?.disconnect(); } catch { /* noop */ }
+    captureRef.current = null;
     mixMicSrcRef.current = null;
     mixDestRef.current = null;
-    processorRef.current = null;
-    sourceRef.current = null;
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
     try { inputCtxRef.current?.close(); } catch { /* noop */ }
@@ -337,7 +345,7 @@ export function useDeepgramVoiceAgent(
 
     setAgentSpeaking(true);
     setActiveSpeaker('agent');
-    const now = outputCtx.currentTime + (isFirstChunk ? 0.15 : 0);
+    const now = outputCtx.currentTime + (isFirstChunk ? FIRST_CHUNK_LEAD_S : 0);
     nextStartRef.current = Math.max(nextStartRef.current, now);
     const src = outputCtx.createBufferSource();
     src.buffer = audioBuffer;
@@ -355,14 +363,13 @@ export function useDeepgramVoiceAgent(
 
   const handleServerMessage = useCallback((data: any) => {
     const type = data.type;
-    console.log('[VoiceAgent] Server →', type);
     if (type === 'Welcome' || type === 'SettingsApplied') return;
     if (type === 'UserStartedSpeaking') {
       clearTimeout(bargeInTimer.current);
       bargeInTimer.current = setTimeout(() => {
         clearPlayback();
         setActiveSpeaker('you');
-      }, 150);
+      }, BARGE_IN_DELAY_MS);
       return;
     }
     if (type === 'AgentStartedSpeaking') {
@@ -402,10 +409,30 @@ export function useDeepgramVoiceAgent(
     setTranscript([]);
 
     const opts = optsRef.current;
+
+    // The credential round trip and the microphone permission are slow and
+    // independent of each other. Start both now, so the caller never waits for
+    // one and then the other before the line opens.
+    const credentialPromise = fetchVoiceCredential(opts.publicEndpoint ?? false);
+    const requestMic = async (): Promise<MediaStream> => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Microphone access is unavailable. Use HTTPS and a browser that supports it.');
+      }
+      return navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    };
+    const micPromise = requestMic()
+      .then(stream => ({ stream, error: null as Error | null }))
+      .catch((error: unknown) => ({
+        stream: null,
+        error: error instanceof Error ? error : new Error('Microphone access denied.'),
+      }));
+
     let credential: VoiceCredential | null = null;
     let credentialProblem: string | null = null;
     try {
-      credential = await fetchVoiceCredential(opts.publicEndpoint ?? false);
+      credential = await credentialPromise;
       outputRateRef.current = OUTPUT_RATE;
       setOutputSampleRate(OUTPUT_RATE);
     } catch (credentialError) {
@@ -420,6 +447,9 @@ export function useDeepgramVoiceAgent(
       // them to Member-level keys), so the same call is carried by our own
       // server-side relay instead.
       if (status === 401 || status === 403) {
+        // Never leave a microphone open for a caller who may not use voice.
+        const mic = await micPromise;
+        mic.stream?.getTracks().forEach(track => track.stop());
         setError(message);
         setStatus('error');
         return;
@@ -431,7 +461,7 @@ export function useDeepgramVoiceAgent(
 
     try {
       const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const outputCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const outputCtx = createVoiceOutputContext();
       await inputCtx.resume();
       await outputCtx.resume();
       inputCtxRef.current = inputCtx;
@@ -439,36 +469,6 @@ export function useDeepgramVoiceAgent(
       const outGain = outputCtx.createGain();
       outGain.connect(outputCtx.destination);
       outGainRef.current = outGain;
-
-      let micStream: MediaStream;
-      try {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-        streamRef.current = micStream;
-      } catch {
-        throw new Error('Microphone access denied. Allow mic access (and use HTTPS) to talk with the team.');
-      }
-
-      // Mix both sides of the call into one stream for recording. The mic has
-      // echoCancellation on, so it does not pick the agent up from the
-      // speakers — the agent's audio has to be mixed in deliberately or the
-      // recording captures only the caller. Both nodes hang off outputCtx
-      // because nodes cannot connect across AudioContexts.
-      if (opts.onRecordingStream) {
-        try {
-          const mixDest = outputCtx.createMediaStreamDestination();
-          outGain.connect(mixDest);
-          const mixMicSrc = outputCtx.createMediaStreamSource(micStream);
-          mixMicSrc.connect(mixDest);
-          mixDestRef.current = mixDest;
-          mixMicSrcRef.current = mixMicSrc;
-          opts.onRecordingStream(mixDest.stream);
-        } catch (err) {
-          // Recording is never allowed to take the call down with it.
-          console.warn('[voice] call recording unavailable:', err);
-        }
-      }
 
       // Temporary Deepgram JWTs authenticate with the Bearer scheme. Without
       // one, the call is relayed through our own origin, which holds the key.
@@ -527,26 +527,6 @@ export function useDeepgramVoiceAgent(
 
         ws.send(JSON.stringify(settings));
         setStatus('live');
-
-        const source = inputCtx.createMediaStreamSource(micStream);
-        sourceRef.current = source;
-        const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-        processorRef.current = processor;
-        processor.onaudioprocess = (e) => {
-          const rawInput = e.inputBuffer.getChannelData(0);
-          const resampledInput = resample(rawInput, inputCtx.sampleRate, INPUT_RATE);
-          let sum = 0;
-          const int16 = new Int16Array(resampledInput.length);
-          for (let i = 0; i < resampledInput.length; i++) {
-            const s = Math.max(-1, Math.min(1, resampledInput[i]));
-            int16[i] = s < 0 ? s * 32768 : s * 32767;
-            sum += resampledInput[i] * resampledInput[i];
-          }
-          setInputLevel(Math.min(100, Math.sqrt(sum / resampledInput.length) * 200));
-          if (ws.readyState === WebSocket.OPEN) ws.send(int16.buffer);
-        };
-        source.connect(processor);
-        processor.connect(inputCtx.destination);
       };
 
       ws.onmessage = (event) => {
@@ -566,14 +546,63 @@ export function useDeepgramVoiceAgent(
       ws.onclose = () => {
         if (status !== 'error') stop();
       };
+
+      // The provider socket is already connecting — and the agent starts its
+      // greeting — while the microphone finishes opening here. Awaiting the mic
+      // before opening the socket would add the whole provider handshake to the
+      // time a caller spends hearing silence.
+      const mic = await micPromise;
+      if (!mic.stream) {
+        throw new Error('Microphone access denied. Allow mic access (and use HTTPS) to talk with the team.');
+      }
+      const micStream = mic.stream;
+      streamRef.current = micStream;
+
+      // Mix both sides of the call into one stream for recording. The mic has
+      // echoCancellation on, so it does not pick the agent up from the
+      // speakers — the agent's audio has to be mixed in deliberately or the
+      // recording captures only the caller. Both nodes hang off outputCtx
+      // because nodes cannot connect across AudioContexts.
+      if (opts.onRecordingStream) {
+        try {
+          const mixDest = outputCtx.createMediaStreamDestination();
+          outGain.connect(mixDest);
+          const mixMicSrc = outputCtx.createMediaStreamSource(micStream);
+          mixMicSrc.connect(mixDest);
+          mixDestRef.current = mixDest;
+          mixMicSrcRef.current = mixMicSrc;
+          opts.onRecordingStream(mixDest.stream);
+        } catch (err) {
+          // Recording is never allowed to take the call down with it.
+          console.warn('[voice] call recording unavailable:', err);
+        }
+      }
+
+      // ~10 ms capture frames instead of a 4096-sample ScriptProcessor buffer:
+      // the agent hears the caller as they speak, not a fifth of a second later.
+      captureRef.current = await startVoiceCapture(inputCtx, micStream, (frame) => {
+        const resampledInput = resample(frame, inputCtx.sampleRate, INPUT_RATE);
+        let sum = 0;
+        const int16 = new Int16Array(resampledInput.length);
+        for (let i = 0; i < resampledInput.length; i++) {
+          const s = Math.max(-1, Math.min(1, resampledInput[i]));
+          int16[i] = s < 0 ? s * 32768 : s * 32767;
+          sum += resampledInput[i] * resampledInput[i];
+        }
+        reportInputLevel(Math.min(100, Math.sqrt(sum / resampledInput.length) * 200));
+        if (ws.readyState === WebSocket.OPEN) ws.send(int16.buffer);
+      });
     } catch (e) {
+      // If setup failed before the stream was adopted, make sure the microphone
+      // does not stay open behind the error screen.
+      void micPromise.then(mic => mic.stream?.getTracks().forEach(track => track.stop()));
       const message = e instanceof Error ? e.message : 'Could not connect the voice line.';
       setError(message);
       setStatus('error');
       stop();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handleServerMessage, playAudioChunk, stop]);
+  }, [handleServerMessage, playAudioChunk, reportInputLevel, stop]);
 
   useEffect(() => () => stop(), [stop]);
 
