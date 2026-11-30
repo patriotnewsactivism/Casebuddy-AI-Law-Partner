@@ -25,7 +25,6 @@ const CaseManager      = React.lazy(() => import('./components/CaseManager'));
 const WitnessLab       = React.lazy(() => import('./components/WitnessLab'));
 const StrategyRoom     = React.lazy(() => import('./components/StrategyRoom'));
 const MailRoom         = React.lazy(() => import('./components/MailRoom'));
-const IntercomPanel    = React.lazy(() => import('./components/IntercomPanel'));
 const ArgumentPractice = React.lazy(() => import('./components/ArgumentPractice'));
 const LandingPage      = React.lazy(() => import('./components/LandingPage'));
 const PrivacyPolicy    = React.lazy(() => import('./components/PrivacyPolicy'));
@@ -39,7 +38,6 @@ const JuryAnalyzer     = React.lazy(() => import('./components/JuryAnalyzer'));
 const StatementBuilder = React.lazy(() => import('./components/StatementBuilder'));
 const VerdictPredictor = React.lazy(() => import('./components/VerdictPredictor'));
 const ClientUpdate     = React.lazy(() => import('./components/ClientUpdate'));
-const LegalTeam        = React.lazy(() => import('./components/LegalTeam'));
 const WitnessPrep      = React.lazy(() => import('./components/WitnessPrep'));
 const JurySimulator    = React.lazy(() => import('./components/JurySimulator'));
 const Pricing          = React.lazy(() => import('./components/Pricing'));
@@ -49,7 +47,7 @@ const DeadlineTracker  = React.lazy(() => import('./components/DeadlineTracker')
 const IntakePage       = React.lazy(() => import('./components/IntakePage'));
 const WarRoom          = React.lazy(() => import('./components/WarRoom'));
 const FoiaCenter       = React.lazy(() => import('./components/FoiaCenter'));
-const FirmReception    = React.lazy(() => import('./components/FirmReception'));
+const FirmPhone        = React.lazy(() => import('./components/FirmPhone'));
 const IntakeInbox      = React.lazy(() => import('./components/IntakeInbox'));
 const PublicIntake     = React.lazy(() => import('./components/PublicIntake'));
 const CaseOrchestrator = React.lazy(() => import('./components/CaseOrchestrator'));
@@ -143,7 +141,7 @@ const NAV_GROUPS = [
   {
     label: 'Firm Office',
     items: [
-      { path: '/app/ai-team', icon: Scale, label: 'AI Legal Team', badge: '12' },
+      { path: '/app/ai-team', icon: Scale, label: 'AI Legal Team', badge: '13' },
       { path: '/app/firm-command', icon: Network, label: 'Firm Command', badge: 'Auto' },
       { path: '/app/mail-room', icon: Mail, label: 'Mail Room' },
       { path: '/app/client-portal', icon: User, label: 'Client Portal' },
@@ -678,7 +676,8 @@ const App = () => {
             <Route path="/app/witnesses" element={<AuthGate><Layout><WitnessPrep /></Layout></AuthGate>} />
             <Route path="/app/strategy" element={<AuthGate><Layout><StrategyRoom /></Layout></AuthGate>} />
               <Route path="/app/mail-room" element={<AuthGate><Layout><MailRoom /></Layout></AuthGate>} />
-              <Route path="/app/intercom" element={<AuthGate><Layout><IntercomPanel /></Layout></AuthGate>} />
+            {/* The old standalone intercom duplicated the firm phone system. */}
+            <Route path="/app/intercom" element={<Navigate to="/app/firm" replace />} />
             <Route path="/app/transcriber" element={<AuthGate><Layout><Transcriber /></Layout></AuthGate>} />
             <Route path="/app/docs" element={<AuthGate><Layout><DraftingAssistant /></Layout></AuthGate>} />
             <Route path="/app/settings" element={<AuthGate><Layout><SettingsPage /></Layout></AuthGate>} />
@@ -699,7 +698,7 @@ const App = () => {
             <Route path="/app/court-rules" element={<AuthGate><Layout><CourtRules /></Layout></AuthGate>} />
             <Route path="/app/analytics" element={<AuthGate><Layout><AnalyticsDashboard /></Layout></AuthGate>} />
             <Route path="/app/client-update" element={<AuthGate><Layout><ClientUpdate /></Layout></AuthGate>} />
-            <Route path="/app/legal-team" element={<AuthGate><Layout><LegalTeam /></Layout></AuthGate>} />
+            <Route path="/app/legal-team" element={<Navigate to="/app/ai-team?tab=specialists" replace />} />
             <Route path="/app/agent-status" element={<AuthGate><Layout><AgentStatusDashboard /></Layout></AuthGate>} />
             <Route path="/app/integrations" element={<AuthGate><Layout><Integrations /></Layout></AuthGate>} />
             <Route path="/app/export" element={<AuthGate><Layout><ExportImport /></Layout></AuthGate>} />
@@ -712,7 +711,7 @@ const App = () => {
             <Route path="/app/calendar" element={<AuthGate><Layout><CalendarView /></Layout></AuthGate>} />
             <Route path="/app/payments" element={<AuthGate><Layout><PaymentCenter /></Layout></AuthGate>} />
             <Route path="/app/growth" element={<AuthGate><Layout><GrowthDashboard /></Layout></AuthGate>} />
-            <Route path="/app/firm" element={<AuthGate><Layout><FirmReception /></Layout></AuthGate>} />
+            <Route path="/app/firm" element={<AuthGate><Layout><FirmPhone /></Layout></AuthGate>} />
             <Route path="/app/guide" element={<AuthGate><Layout><UserGuide /></Layout></AuthGate>} />
             <Route path="/app/companion-setup" element={<AuthGate><Layout><ProSeIntakeWizard /></Layout></AuthGate>} />
 

@@ -4,9 +4,14 @@
  *
  * Tabs render lazily: a tab's component only mounts the first time it is
  * opened, then stays mounted (hidden) so switching back keeps its state.
+ *
+ * The active tab is mirrored in the `?tab=` query param so other surfaces can
+ * deep-link to a tab (e.g. the firm phone handing a call off to an attorney's
+ * chat at `/app/ai-team?tab=specialists&agent=personal-injury`).
  */
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 
 export interface HubTab {
@@ -24,12 +29,32 @@ const Spinner = () => (
 );
 
 const HubTabs: React.FC<{ tabs: HubTab[]; initialTabId?: string }> = ({ tabs, initialTabId }) => {
-  const [active, setActive] = useState(initialTabId ?? tabs[0]?.id);
-  const [visited, setVisited] = useState<Set<string>>(new Set([initialTabId ?? tabs[0]?.id]));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const paramTab = searchParams.get('tab');
+  const tabIds = tabs.map(t => t.id).join('|');
+  const fallbackId = initialTabId ?? tabs[0]?.id;
+  const resolveTab = (id: string | null) =>
+    id && tabs.some(t => t.id === id) ? id : fallbackId;
+
+  const [active, setActive] = useState<string>(() => resolveTab(paramTab));
+  const [visited, setVisited] = useState<Set<string>>(
+    () => new Set([resolveTab(paramTab)])
+  );
+
+  // Follow external URL changes (deep links from other screens).
+  useEffect(() => {
+    const id = resolveTab(searchParams.get('tab'));
+    setActive(id);
+    setVisited(prev => (prev.has(id) ? prev : new Set(prev).add(id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramTab, tabIds]);
 
   const open = (id: string) => {
     setActive(id);
     setVisited(prev => (prev.has(id) ? prev : new Set(prev).add(id)));
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', id);
+    setSearchParams(next, { replace: true });
   };
 
   return (
