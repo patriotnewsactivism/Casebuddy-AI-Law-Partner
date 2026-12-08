@@ -34,6 +34,7 @@ import {
   INTAKE_TOOL_DECLARATIONS,
 } from './_shared/intakeTools';
 import { runPostCallSynthesis } from './_shared/postCallSynthesis';
+import { CONVERSATION_STANDARD } from '../../agents/conversationStandard';
 
 import {
   connectGeminiLiveWithFallback,
@@ -62,7 +63,9 @@ INTAKE PROCEDURE:
 4. Ask ONE question at a time. Patience is essential.
 5. Use record_case_fact progressively. Use check_conflict for opposing parties.
 6. Offer schedule_attorney_consultation at the end.
-7. Confirm and close.`;
+7. Confirm and close.
+
+${CONVERSATION_STANDARD}`;
 
 // ── Twilio WebSocket handler ─────────────────────────────────────────────────
 

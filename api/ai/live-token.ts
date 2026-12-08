@@ -19,6 +19,7 @@ import {
 } from './_shared/liveSession';
 import { INTAKE_TOOL_DECLARATIONS } from '../voice/_shared/intakeTools';
 import { MAYA_SYSTEM_DIRECTIVE } from '../../agents/personas';
+import { CONVERSATION_STANDARD } from '../../agents/conversationStandard';
 
 export const config = { runtime: 'edge' };
 
@@ -49,7 +50,9 @@ INTAKE PROCEDURE:
 
 TONE: Professional, empathetic, patient, structured. You sound like an experienced paralegal who genuinely cares about the caller's situation.
 
-LANGUAGE: Match the caller's language. If they speak Spanish, conduct the entire intake in Spanish following the same procedure.`;
+LANGUAGE: Match the caller's language. If they speak Spanish, conduct the entire intake in Spanish following the same procedure.
+
+${CONVERSATION_STANDARD}`;
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 

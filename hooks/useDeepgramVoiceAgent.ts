@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getSession } from '../services/authService';
 import { isSupabaseConfigured } from '../services/supabaseClient';
 import { createLevelReporter, createVoiceOutputContext, startVoiceCapture, type VoiceCapture } from '../utils/voiceAudio';
+import { CONVERSATION_STANDARD } from '../agents/conversationStandard';
 
 // Live voice pipeline:
 //   Deepgram Voice Agent (ears + managed LLM + Aura-2 mouth)
@@ -22,7 +23,11 @@ const OUTPUT_RATE = 24000;
 // their thoughts (or fully tell their story) without the agent jumping in.
 const LISTEN_MODEL = 'flux-general-en';
 const EOT_THRESHOLD = 0.8;
-const EOT_TIMEOUT_MS = 8000;
+// Longest wait the shared conversation standard allows ("searching for a
+// thought": 10 s). Flux only forces a turn end after this much silence, so a
+// caller working through a thought is never cut off before the agent could
+// reasonably answer.
+const EOT_TIMEOUT_MS = 10000;
 // Short fades only: long ones keep the agent's voice audible after the caller
 // has already started talking over it.
 const BARGE_FADE_MS = 50;
@@ -247,7 +252,7 @@ export function shouldUseElevenLabs(_useElevenLabs: boolean = false, _elevenlabs
 export function useDeepgramVoiceAgent(
   options: UseDeepgramVoiceAgentOptions
 ): UseDeepgramVoiceAgentResult {
-  const [status, setStatus] = useState<VoiceStatus>('idle');
+  const [status, setStatusState] = useState<VoiceStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [activeSpeaker, setActiveSpeaker] = useState<Speaker | null>(null);
   const [liveCaption, setLiveCaption] = useState<{ speaker: Speaker; text: string } | null>(null);
@@ -256,6 +261,22 @@ export function useDeepgramVoiceAgent(
   const [agentSpeaking, setAgentSpeaking] = useState(false);
   const [elevenLabsAvailable] = useState(false);
   const [outputSampleRate, setOutputSampleRate] = useState(OUTPUT_RATE);
+
+  // Mirrors `status` synchronously. A socket close fires from a callback created
+  // before the latest render, so reading the state variable there sees a stale
+  // value — which used to reset a real error back to 'idle' and leave the caller
+  // with a dead line and no explanation.
+  const statusRef = useRef<VoiceStatus>('idle');
+  const setStatus = useCallback((next: VoiceStatus) => {
+    statusRef.current = next;
+    setStatusState(next);
+  }, []);
+  // Last error the provider reported, so a close that follows it can show the
+  // real reason instead of a generic "call dropped".
+  const lastErrorRef = useRef<string | null>(null);
+  // The agent closes a socket that goes silent, so an idle line needs KeepAlive.
+  const keepAliveTimer = useRef<any>(null);
+  const lastUplinkAt = useRef(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
@@ -320,9 +341,14 @@ export function useDeepgramVoiceAgent(
     setOutputSampleRate(OUTPUT_RATE);
     clearTimeout(captionTimer.current);
     clearTimeout(bargeInTimer.current);
+    clearInterval(keepAliveTimer.current);
+    keepAliveTimer.current = null;
     if (wsRef.current) {
-      try { wsRef.current.close(); } catch { /* noop */ }
+      // Clear the ref before closing: the close handler treats a socket that is
+      // still referenced as an unexpected drop and reports it to the caller.
+      const socket = wsRef.current;
       wsRef.current = null;
+      try { socket.close(); } catch { /* noop */ }
     }
     setStatus('idle');
     setActiveSpeaker(null);
@@ -419,13 +445,16 @@ export function useDeepgramVoiceAgent(
     }
     if (type === 'Error') {
       console.error('[VoiceAgent] Error event:', data.code || data.description || 'error');
-      setError(data.description || data.message || 'Voice agent error.');
+      const message = data.description || data.message || 'Voice agent error.';
+      lastErrorRef.current = message;
+      setError(message);
       setStatus('error');
     }
   }, [clearPlayback]);
 
   const start = useCallback(async () => {
     setError(null);
+    lastErrorRef.current = null;
     setStatus('connecting');
     setTranscript([]);
 
@@ -511,9 +540,13 @@ export function useDeepgramVoiceAgent(
       const basePrompt = opts.caseContext
         ? `${opts.systemInstruction}\n\nACTIVE CASE CONTEXT (use naturally if relevant):\n${opts.caseContext}`
         : opts.systemInstruction;
-      const prompt = opts.agentId === 'maya'
-        ? `${basePrompt}\n\n${MAYA_PROCEDURE_GUARD}`
-        : basePrompt;
+      // Every voice agent — Maya and every firm phone persona — inherits the
+      // shared listening standard; only Maya adds her intake procedure.
+      const prompt = [
+        basePrompt,
+        CONVERSATION_STANDARD,
+        opts.agentId === 'maya' ? MAYA_PROCEDURE_GUARD : '',
+      ].filter(Boolean).join('\n\n');
       const resolvedGreeting = opts.agentId === 'maya'
         ? resolveMayaGreeting(opts.systemInstruction, opts.greeting)
         : opts.greeting;
@@ -554,6 +587,19 @@ export function useDeepgramVoiceAgent(
         };
 
         ws.send(JSON.stringify(settings));
+
+        // Deepgram closes a socket that goes silent. The microphone streams
+        // continuously while it works, but a stalled capture graph (a suspended
+        // audio context in a background tab, an unplugged device) sends nothing
+        // and the provider then drops the line mid-call. Hold the session open
+        // whenever no audio has gone out for a while.
+        clearInterval(keepAliveTimer.current);
+        keepAliveTimer.current = setInterval(() => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          if (Date.now() - lastUplinkAt.current < 8000) return;
+          try { ws.send(JSON.stringify({ type: 'KeepAlive' })); } catch { /* noop */ }
+        }, 8000);
+
         setStatus('live');
       };
 
@@ -566,13 +612,28 @@ export function useDeepgramVoiceAgent(
       };
 
       ws.onerror = () => {
-        setError(credential
+        const message = credential
           ? 'The voice line hit an error. Please try again.'
-          : `The voice line could not connect.${credentialProblem ? ` (${credentialProblem})` : ''}`);
+          : `The voice line could not connect.${credentialProblem ? ` (${credentialProblem})` : ''}`;
+        lastErrorRef.current = message;
+        setError(message);
         setStatus('error');
       };
-      ws.onclose = () => {
-        if (status !== 'error') stop();
+      ws.onclose = (event) => {
+        // stop() clears the ref before it closes the socket, so a close that
+        // still finds this socket referenced means the line dropped on us.
+        // Falling back to 'idle' here looked like the call was never placed and
+        // erased any error the provider had already reported.
+        if (wsRef.current !== ws) return;
+        const message = lastErrorRef.current
+          || (statusRef.current === 'error'
+            ? 'The call dropped.'
+            : event.code === 1000
+              ? 'The call ended.'
+              : 'The voice line dropped. Tap to call again — or continue by chat.');
+        stop();
+        setError(message);
+        setStatus('error');
       };
 
       // The provider socket is already connecting — and the agent starts its
@@ -621,7 +682,10 @@ export function useDeepgramVoiceAgent(
           sum += resampledInput[i] * resampledInput[i];
         }
         reportInputLevel(Math.min(100, Math.sqrt(sum / resampledInput.length) * 200));
-        if (ws.readyState === WebSocket.OPEN) ws.send(int16.buffer);
+        if (ws.readyState === WebSocket.OPEN) {
+          lastUplinkAt.current = Date.now();
+          ws.send(int16.buffer);
+        }
       });
     } catch (e) {
       // If setup failed before the stream was adopted, make sure the microphone
