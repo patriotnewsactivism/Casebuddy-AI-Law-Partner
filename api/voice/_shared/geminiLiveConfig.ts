@@ -88,16 +88,16 @@ export function buildGeminiSetupPayload(
     systemInstruction: {
       parts: [{ text: systemInstruction }],
     },
-    // Turn detection tuned for conversational latency: the server default waits
-    // roughly 800 ms of silence before committing the caller's turn. 500 ms sits
-    // inside Google's recommended 500–800 ms band and removes ~300 ms from every
-    // reply. Start-of-speech sensitivity is high so a barge-in is registered as
-    // soon as the caller starts talking.
+    // Turn detection follows the shared conversation standard (agents/
+    // conversationStandard.ts): a completed statement gets a beat of silence
+    // before the agent answers, so a caller who pauses mid-thought is never cut
+    // off. Start-of-speech sensitivity stays high so a barge-in is registered as
+    // soon as the caller starts talking and the agent yields the floor.
     realtimeInputConfig: {
       automaticActivityDetection: {
         disabled: false,
         startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-        silenceDurationMs: 500,
+        silenceDurationMs: 2000,
       },
     },
   };

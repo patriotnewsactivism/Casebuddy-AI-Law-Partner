@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getSession } from '../services/authService';
 import { isSupabaseConfigured } from '../services/supabaseClient';
 import { createLevelReporter, createVoiceOutputContext, startVoiceCapture, type VoiceCapture } from '../utils/voiceAudio';
+import { CONVERSATION_STANDARD } from '../agents/conversationStandard';
 
 // Live voice pipeline:
 //   Deepgram Voice Agent (ears + managed LLM + Aura-2 mouth)
@@ -22,7 +23,11 @@ const OUTPUT_RATE = 24000;
 // their thoughts (or fully tell their story) without the agent jumping in.
 const LISTEN_MODEL = 'flux-general-en';
 const EOT_THRESHOLD = 0.8;
-const EOT_TIMEOUT_MS = 8000;
+// Longest wait the shared conversation standard allows ("searching for a
+// thought": 10 s). Flux only forces a turn end after this much silence, so a
+// caller working through a thought is never cut off before the agent could
+// reasonably answer.
+const EOT_TIMEOUT_MS = 10000;
 // Short fades only: long ones keep the agent's voice audible after the caller
 // has already started talking over it.
 const BARGE_FADE_MS = 50;
@@ -535,9 +540,13 @@ export function useDeepgramVoiceAgent(
       const basePrompt = opts.caseContext
         ? `${opts.systemInstruction}\n\nACTIVE CASE CONTEXT (use naturally if relevant):\n${opts.caseContext}`
         : opts.systemInstruction;
-      const prompt = opts.agentId === 'maya'
-        ? `${basePrompt}\n\n${MAYA_PROCEDURE_GUARD}`
-        : basePrompt;
+      // Every voice agent — Maya and every firm phone persona — inherits the
+      // shared listening standard; only Maya adds her intake procedure.
+      const prompt = [
+        basePrompt,
+        CONVERSATION_STANDARD,
+        opts.agentId === 'maya' ? MAYA_PROCEDURE_GUARD : '',
+      ].filter(Boolean).join('\n\n');
       const resolvedGreeting = opts.agentId === 'maya'
         ? resolveMayaGreeting(opts.systemInstruction, opts.greeting)
         : opts.greeting;
