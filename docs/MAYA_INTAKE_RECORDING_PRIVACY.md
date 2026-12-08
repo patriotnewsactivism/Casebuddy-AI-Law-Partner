@@ -4,9 +4,10 @@ Maya voice intake recordings exist for one purpose: **intake accuracy**. They ar
 
 ## Capture
 
-- Voice recording requires affirmative prospect consent before `MediaRecorder` starts.
-- Declining recording redirects the prospect to the secure text intake rather than recording them anyway.
-- The spoken Maya disclosure remains an additional notice; it is not treated as the sole consent mechanism.
+- Recording is announced by Maya as the first line of every call, before the audio graph opens and before any audio is captured: the call is recorded for quality control.
+- The call screen carries a persistent "Recorded for quality control" notice for the whole call, so the announcement is not the only signal.
+- Continuing the call after that announcement is the consent basis; the announcement timestamp is stored with the recording path (`recording_consent_at`). There is no blocking consent dialog, which previously stalled the audio graph mid-greeting.
+- A caller who does not want to be recorded can end the call and use the secure text intake instead; nothing is recorded before the announcement is spoken.
 - The transcript may still be retained as part of the legal intake record according to the firm's normal intake-data policy.
 
 ## Routing and ownership

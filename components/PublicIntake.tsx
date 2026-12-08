@@ -35,9 +35,12 @@ const MAYA_VOICE = 'aura-2-thalia-en';
 // to record a call, and these are privileged intake conversations, so the
 // disclosure is said out loud rather than buried in page text — and the
 // caller's acknowledgement is stored with the audio.
+// Spoken by Maya before any audio is captured. Recording starts automatically
+// once this announcement has been made, and the call screen carries a visible
+// recording notice for the rest of the call.
 const RECORDING_DISCLOSURE =
-  'Before we start, I want you to know I’ll create a written transcript for our attorneys. ' +
-  'Audio is recorded only when you choose to allow it. ';
+  'Before we start, I want you to know I’ll create a written transcript for our attorneys, ' +
+  'and this call is recorded for quality control. ';
 
 // How often in-progress intake state is checkpointed to the server. A caller
 // who drops off mid-sentence still leaves everything up to the last checkpoint.
@@ -291,6 +294,7 @@ const PublicIntake: React.FC = () => {
   const [pendingVoiceIntake, setPendingVoiceIntake] = useState<{ intake: IntakeData; transcript: Transcript } | null>(null);
   const [contactReview, setContactReview] = useState({ fullName: '', phone: '', email: '' });
   const [contactReviewError, setContactReviewError] = useState<string | null>(null);
+  const [micWarning, setMicWarning] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // When a client token resolves, inject client context so Maya greets by name
@@ -321,9 +325,10 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
   const voice = useDeepgramVoiceAgent({
     voiceModel: MAYA_VOICE,
     agentId: 'maya',
-    // Consent-gated call recording. The disclosure is spoken in Maya's greeting
-    // before any audio reaches the recorder, and the acknowledgement is stored
-    // with the recording path on the intake row.
+    // Call recording for quality control. Maya speaks the disclosure as the
+    // first line of every call, before the audio graph opens, and the call
+    // screen shows a recording notice; the disclosure timestamp is stored with
+    // the recording path on the intake row.
     onRecordingStream: (stream) => {
       const recorder = startIntakeRecorder(stream);
       recorderRef.current = recorder;
@@ -345,6 +350,31 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [transcript, liveCaption]);
+
+  // A caller whose microphone never produces audio would otherwise sit in
+  // silence and hang up. Only warn when nothing has ever reached the line and
+  // Maya is not the one talking — a quiet caller listening to her is not a
+  // microphone problem.
+  const heardCallerRef = React.useRef(false);
+  useEffect(() => {
+    if (status === 'connecting') heardCallerRef.current = false;
+    if (inputLevel > 0) heardCallerRef.current = true;
+  }, [status, inputLevel]);
+
+  useEffect(() => {
+    if (
+      phase !== 'talking' ||
+      mode !== 'voice' ||
+      status !== 'live' ||
+      agentSpeaking ||
+      heardCallerRef.current
+    ) {
+      setMicWarning(false);
+      return;
+    }
+    const timer = setTimeout(() => setMicWarning(true), 12_000);
+    return () => clearTimeout(timer);
+  }, [phase, mode, status, agentSpeaking, inputLevel]);
 
   // Cheap contact sniffing for in-call checkpoints. Running the full AI
   // extractor every few seconds would be wasteful and slow; an email address is
@@ -490,9 +520,10 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
     setPhase('result');
   };
 
-  const begin = async () => {
+  const begin = async (modeOverride?: 'voice' | 'chat' | 'form') => {
+    const activeMode = modeOverride ?? mode;
     setSubmitError(null);
-    if (mode === 'chat') {
+    if (activeMode === 'chat') {
       setPhase('talking');
       setMayaTyping(true);
       await new Promise(r => setTimeout(r, 800 + Math.random() * 400));
@@ -506,7 +537,7 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
       }]);
       setMayaTyping(false);
       setTimeout(() => inputRef.current?.focus(), 100);
-    } else if (mode === 'form') {
+    } else if (activeMode === 'form') {
       if (clientInvite) {
         setFormData(prev => ({
           ...prev,
@@ -521,6 +552,17 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
       setPhase('talking');
       await start();
     }
+  };
+
+  /**
+   * If the caller's voice never reaches the line — muted mic, wrong device, a
+   * permission the browser granted but the OS blocks — continue the same intake
+   * by text rather than letting the caller walk away unheard.
+   */
+  const switchToChat = () => {
+    stop();
+    setMode('chat');
+    void begin('chat');
   };
 
   /**
@@ -575,10 +617,14 @@ Open with: "Hi ${firstName}, thanks for calling in — " and use their name natu
   const finish = async () => {
     stop();
 
-    // Nothing was said at all — no record to keep, and nothing to follow up on.
+    // Nothing was said at all. Never silently drop the caller: explain what
+    // happened and let them retry, so a dead microphone costs us no intake.
     if (transcript.length === 0) {
       void finalizeRecording(null);
-      setPhase('welcome');
+      setSubmitError(
+        "We didn't catch any audio on that call — your microphone may be muted or blocked. Check it and try again, or use chat instead.",
+      );
+      setPhase('result');
       return;
     }
     setPhase('processing');
@@ -867,14 +913,14 @@ Return ONLY valid JSON:
               </div>
 
               <button
-                onClick={begin}
+                onClick={() => { void begin(); }}
                 className="mt-9 inline-flex items-center gap-3 px-9 py-4 rounded-full bg-green-600 hover:bg-green-500 text-white font-bold text-lg shadow-xl shadow-green-900/40 hover:scale-105 transition-all"
               >
                 {mode === 'voice' ? <Phone size={22} /> : mode === 'chat' ? <MessageSquare size={22} /> : <FileText size={22} />}
                 {mode === 'voice' ? 'Start my consultation' : mode === 'chat' ? 'Start chat consultation' : 'Open intake form'}
               </button>
               <p className="text-[11px] text-slate-600 mt-4">
-                {mode === 'voice' ? "You'll be asked to allow your microphone so Maya can hear you." : "All data is secured and encrypted."}
+                {mode === 'voice' ? "You'll be asked to allow your microphone so Maya can hear you. Calls are recorded for quality control." : "All data is secured and encrypted."}
               </p>
             </div>
           )}
@@ -905,6 +951,12 @@ Return ONLY valid JSON:
 
                 <h2 className="text-2xl font-serif font-bold text-violet-300">Maya</h2>
                 <p className="text-slate-400 text-sm mt-0.5">Intake Specialist</p>
+                {status === 'live' && (
+                  <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500">
+                    <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />
+                    Recorded for quality control
+                  </p>
+                )}
                 <p className="text-slate-500 text-sm mt-4 italic h-5">
                   {status === 'connecting'
                     ? 'Connecting you to Maya…'
@@ -915,11 +967,36 @@ Return ONLY valid JSON:
                     : ''}
                 </p>
 
-                {status === 'error' && error && (
-                  <div className="mt-4 flex items-start gap-2 text-red-400 text-sm bg-red-950/40 border border-red-800/50 rounded-xl px-4 py-3 max-w-sm text-center">
-                    <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                    <span>{error}</span>
+                {micWarning && status === 'live' && (
+                  <div className="mt-4 max-w-sm rounded-xl border border-amber-700/50 bg-amber-950/40 px-4 py-3 text-sm text-amber-200">
+                    <p className="flex items-start gap-2 text-left">
+                      <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                      <span>Maya isn't hearing anything yet. Check that your microphone isn't muted or blocked, or keep going by text.</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={switchToChat}
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400"
+                    >
+                      <MessageSquare size={13} /> Type instead
+                    </button>
                   </div>
+                )}
+
+                {status === 'error' && error && (
+                  <>
+                    <div className="mt-4 flex items-start gap-2 text-red-400 text-sm bg-red-950/40 border border-red-800/50 rounded-xl px-4 py-3 max-w-sm text-center">
+                      <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                      <span>{error}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={switchToChat}
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-200 transition-colors hover:bg-slate-800"
+                    >
+                      <MessageSquare size={13} /> Continue by chat
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -1256,7 +1333,7 @@ Return ONLY valid JSON:
                   <AlertCircle size={36} className="text-red-400 mx-auto mb-4" />
                   <p className="text-white font-semibold">Something went wrong</p>
                   <p className="text-slate-400 text-sm mt-2">{submitError}</p>
-                  {pendingVoiceIntake && (
+                  {pendingVoiceIntake ? (
                     <button
                       type="button"
                       onClick={() => { setSubmitError(null); setPhase('review'); }}
@@ -1264,6 +1341,23 @@ Return ONLY valid JSON:
                     >
                       Review contact details and retry <ArrowRight size={16} />
                     </button>
+                  ) : (
+                    <div className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row">
+                      <button
+                        type="button"
+                        onClick={() => { setSubmitError(null); setPhase('welcome'); }}
+                        className="inline-flex items-center gap-2 rounded-xl bg-gold-500 px-5 py-2.5 font-bold text-slate-950 transition-colors hover:bg-gold-400"
+                      >
+                        Try again <ArrowRight size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setSubmitError(null); setMode('chat'); void begin('chat'); }}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-700 px-5 py-2.5 font-bold text-slate-200 transition-colors hover:bg-slate-800"
+                      >
+                        <MessageSquare size={16} /> Use chat instead
+                      </button>
+                    </div>
                   )}
                 </div>
               ) : (
