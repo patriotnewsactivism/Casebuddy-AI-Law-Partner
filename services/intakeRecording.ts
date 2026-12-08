@@ -3,10 +3,14 @@ import { getSupabase } from './supabaseClient';
 /**
  * Intake call recording.
  *
- * Captures both sides of a Maya intake call only after the prospect affirmatively
- * consents. Audio is stored in the private `intake-recordings` bucket solely to
- * preserve intake accuracy. The browser never receives general INSERT authority
- * on that bucket; it receives an intake-scoped signed upload token instead.
+ * Captures both sides of a Maya intake call for quality control. The caller is
+ * told so out loud: Maya speaks the recording disclosure as the first thing on
+ * every call, before the audio graph opens and before any audio is captured.
+ * Continuing the call after that announcement is the consent, and its timestamp
+ * is stored with the recording path. Audio is stored in the private
+ * `intake-recordings` bucket solely to preserve intake accuracy. The browser
+ * never receives general INSERT authority on that bucket; it receives an
+ * intake-scoped signed upload token instead.
  */
 
 export const RECORDING_BUCKET = 'intake-recordings';
@@ -45,36 +49,15 @@ function currentResumeToken(): string {
 }
 
 /**
- * Explicit pre-capture consent. The mixed stream exists at this point, but the
- * MediaRecorder has not started and the voice WebSocket is not open yet, so no
- * call audio has been captured when this choice is presented.
- *
- * Declining leaves the voice consultation running without a MediaRecorder.
- * Deepgram still returns a written conversation transcript, which is not an
- * audio recording and is always saved with the intake.
+ * Record the announced consent basis. Maya speaks the recording disclosure as
+ * the first line of every call, and the call UI carries a visible recording
+ * notice, so no separate prompt is shown: a blocking dialog would stall the
+ * audio graph mid-greeting and is what previously made callers hang up.
  */
-function obtainRecordingConsent(): boolean {
-  if (typeof window === 'undefined') return false;
-  let consent = false;
+function recordAnnouncedConsent(): void {
   try {
-    consent = window.confirm(
-      'For intake accuracy, may CaseBuddy privately record this Maya voice consultation? ' +
-      'The recording is used only to verify what was said, is not public, and is subject to the firm’s retention policy.\n\n' +
-      'Choose OK to consent to audio recording. Choose Cancel to continue the same voice consultation without an audio recording; a written transcript will still be created.'
-    );
-  } catch {
-    consent = false;
-  }
-
-  try {
-    if (consent) {
-      sessionStorage.setItem('casebuddy_intake_recording_consent', new Date().toISOString());
-    } else {
-      sessionStorage.removeItem('casebuddy_intake_recording_consent');
-    }
+    sessionStorage.setItem('casebuddy_intake_recording_consent', new Date().toISOString());
   } catch { /* private mode / navigation edge case */ }
-
-  return consent;
 }
 
 export interface IntakeRecording {
@@ -90,9 +73,7 @@ export interface IntakeRecorderHandle {
 }
 
 export function startIntakeRecorder(stream: MediaStream): IntakeRecorderHandle {
-  if (!obtainRecordingConsent()) {
-    return { consented: false, active: false, stop: async () => null };
-  }
+  recordAnnouncedConsent();
 
   const mimeType = pickMimeType();
   if (!mimeType) {

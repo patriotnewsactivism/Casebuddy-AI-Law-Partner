@@ -32,6 +32,9 @@ const BARGE_IN_DELAY_MS = 60;
 // Playback lead for the very first chunk of a reply. This is pure added
 // latency, so it is only enough to avoid an audible click on the first sample.
 const FIRST_CHUNK_LEAD_S = 0.02;
+// A context that never leaves 'suspended' (no output device, autoplay policy)
+// used to leave the caller on "Connecting…" indefinitely with no way forward.
+const CONTEXT_START_TIMEOUT_MS = 3000;
 
 const MAYA_PROCEDURE_GUARD = `
 NON-NEGOTIABLE MAYA INTAKE PROCEDURE:
@@ -46,6 +49,24 @@ NON-NEGOTIABLE MAYA INTAKE PROCEDURE:
 - Never give legal advice or invent facts.
 - Keep the language of the active system prompt. If the intake is in Spanish, follow this exact procedure in Spanish.
 `;
+
+/**
+ * Start an AudioContext, but never wait on it forever. Returns false only when
+ * resume() has not settled after the timeout and the context is still not
+ * running — i.e. this browser/device cannot play or capture audio at all.
+ */
+async function ensureAudioContextRunning(ctx: AudioContext): Promise<boolean> {
+  if (ctx.state === 'running') return true;
+  let settled = false;
+  try {
+    await Promise.race([
+      ctx.resume().then(() => { settled = true; }),
+      new Promise<void>(resolve => setTimeout(resolve, CONTEXT_START_TIMEOUT_MS)),
+    ]);
+  } catch { /* resume() rejects on some browsers; the state check decides */ }
+  // The state can change while resume() is in flight, so read it fresh.
+  return settled || (ctx.state as string) === 'running';
+}
 
 function resample(input: Float32Array, fromRate: number, toRate: number): Float32Array {
   if (fromRate === toRate) return input;
@@ -462,8 +483,15 @@ export function useDeepgramVoiceAgent(
     try {
       const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
       const outputCtx = createVoiceOutputContext();
-      await inputCtx.resume();
-      await outputCtx.resume();
+      const [inputRunning, outputRunning] = await Promise.all([
+        ensureAudioContextRunning(inputCtx),
+        ensureAudioContextRunning(outputCtx),
+      ]);
+      if (!inputRunning || !outputRunning) {
+        try { await inputCtx.close(); } catch { /* noop */ }
+        try { await outputCtx.close(); } catch { /* noop */ }
+        throw new Error('Audio could not start in this browser. Check your sound output and try again — or continue by chat.');
+      }
       inputCtxRef.current = inputCtx;
       outputCtxRef.current = outputCtx;
       const outGain = outputCtx.createGain();
@@ -553,7 +581,10 @@ export function useDeepgramVoiceAgent(
       // time a caller spends hearing silence.
       const mic = await micPromise;
       if (!mic.stream) {
-        throw new Error('Microphone access denied. Allow mic access (and use HTTPS) to talk with the team.');
+        const detail = mic.error?.name === 'NotFoundError'
+          ? 'No microphone was found on this device.'
+          : 'Microphone access was blocked.';
+        throw new Error(`${detail} Allow microphone access and try again, or continue by chat.`);
       }
       const micStream = mic.stream;
       streamRef.current = micStream;
@@ -597,9 +628,11 @@ export function useDeepgramVoiceAgent(
       // does not stay open behind the error screen.
       void micPromise.then(mic => mic.stream?.getTracks().forEach(track => track.stop()));
       const message = e instanceof Error ? e.message : 'Could not connect the voice line.';
+      // Tear down first: stop() resets status to 'idle', so setting the error
+      // before it left the caller on a blank call screen with no explanation.
+      stop();
       setError(message);
       setStatus('error');
-      stop();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleServerMessage, playAudioChunk, reportInputLevel, stop]);
