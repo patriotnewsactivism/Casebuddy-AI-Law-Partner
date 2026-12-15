@@ -91,6 +91,7 @@ import { sweepAbandonedIntakes } from './services/intakeFollowup';
 import { drainAssignmentQueue } from './services/intakeAutoWork';
 import { onCaseCreated, onCaseUpdated } from './services/caseEventHooks';
 import NotificationCenter from './components/NotificationCenter';
+import CaseBuddyPhoneCTA from './components/CaseBuddyPhoneCTA';
 import AgentStatusDashboard from './components/AgentStatusDashboard';
 import { loadCasesWithSync, upsertCaseToCloud, deleteCaseFromCloud, subscribeCases, syncLocalCasesToCloud, SyncStatus, syncLabel, adoptFirmIdFromUser } from './services/caseStore';
 import { onAuthStateChange, signOut } from './services/authService';
@@ -272,6 +273,9 @@ const Sidebar = ({ isOpen, setIsOpen }: { isOpen: boolean, setIsOpen: (v: boolea
         </nav>
 
         <div className="border-t border-slate-800 shrink-0">
+          <div className="border-b border-slate-800 px-3 py-3">
+            <CaseBuddyPhoneCTA variant="app" />
+          </div>
           {/* Cloud sync badge */}
           <div className="flex items-center gap-2 px-5 py-2 text-xs">
             {syncStatus === 'synced' && <><Cloud size={13} className="text-green-400" /><span className="text-green-400">Synced · all devices</span></>}
@@ -334,6 +338,7 @@ const Layout = ({ children }: { children?: React.ReactNode }) => {
             <Menu size={22} />
           </button>
           <div className="flex items-center gap-4 ml-auto">
+            <div className="hidden lg:block"><CaseBuddyPhoneCTA variant="app" /></div>
             <NotificationCenter />
             <div className="hidden sm:flex flex-col items-end">
               <span className="text-sm font-semibold text-white">{displayName}</span>

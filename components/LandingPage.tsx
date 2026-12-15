@@ -33,6 +33,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { OPERATIONAL_AGENTS, LEGAL_SPECIALISTS } from '../agents/personas';
+import CaseBuddyPhoneCTA from './CaseBuddyPhoneCTA';
 
 const AUDIENCES = [
   'Self-Represented Litigants',
@@ -212,6 +213,7 @@ const LandingPage = () => {
           </div>
 
           <div className="hidden md:flex items-center gap-3">
+            <CaseBuddyPhoneCTA variant="nav" />
             <Link to="/app" className="btn-ghost text-sm px-4 py-2">Sign In</Link>
             <Link to="/app" className="btn-gold text-sm px-5 py-2">
               Open CaseBuddy <ArrowRight size={15} />
@@ -246,6 +248,7 @@ const LandingPage = () => {
               </a>
             ))}
             <Link to="/pricing" className="block text-slate-300 hover:text-white py-1.5 text-sm" onClick={() => setMobileOpen(false)}>Pricing</Link>
+            <CaseBuddyPhoneCTA variant="mobile" />
             <Link to="/app" className="btn-gold w-full justify-center mt-2" onClick={() => setMobileOpen(false)}>
               Open CaseBuddy <ArrowRight size={15} />
             </Link>
@@ -277,6 +280,8 @@ const LandingPage = () => {
             <p className="text-sm sm:text-lg text-slate-500 max-w-3xl mx-auto mb-9 leading-relaxed animate-slide-up" style={{ animationDelay: '0.12s' }}>
               Whether you are a self-represented litigant, a defendant trying to understand what comes next, a solo practitioner trying to multiply your output, or a larger firm trying to standardize how work gets done, CaseBuddy is built to help you accomplish more, move faster, prepare more thoroughly, and pursue better outcomes.
             </p>
+
+            <CaseBuddyPhoneCTA variant="hero" />
 
             <div className="flex flex-col sm:flex-row gap-4 justify-center mb-9 animate-slide-up" style={{ animationDelay: '0.18s' }}>
               <Link to="/app" className="btn-gold text-base px-8 py-3.5 glow-gold">
@@ -615,6 +620,7 @@ const LandingPage = () => {
               <Link to="/privacy-policy" className="hover:text-white transition-colors">Privacy</Link>
               <Link to="/tos" className="hover:text-white transition-colors">Terms</Link>
               <a href="mailto:support@casebuddy.live" className="hover:text-white transition-colors">Support</a>
+              <CaseBuddyPhoneCTA variant="footer" />
             </div>
 
             <p className="text-xs text-slate-600">© {new Date().getFullYear()} CaseBuddy. Legal assistance software; no outcome guaranteed.</p>
