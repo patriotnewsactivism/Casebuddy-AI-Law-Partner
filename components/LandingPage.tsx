@@ -192,7 +192,7 @@ const LandingPage = () => {
   return (
     <div className="min-h-screen bg-transparent text-white overflow-x-hidden">
       <nav className="glass-dark sticky top-0 z-50 border-b border-white/5 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
           <Link to="/" className="flex items-center gap-2.5 group">
             <div className="p-1.5 rounded-lg bg-gold-500/10 border border-gold-500/20 group-hover:glow-gold-sm transition-all">
               <Gavel size={22} className="text-gold-400" />
@@ -203,18 +203,22 @@ const LandingPage = () => {
             </div>
           </Link>
 
-          <div className="hidden lg:flex items-center gap-6">
+          <div className="hidden lg:flex items-center gap-4 whitespace-nowrap xl:gap-7">
             <NavLink href="#platform">Platform</NavLink>
             <NavLink href="#workflow">How It Works</NavLink>
             <NavLink href="#scale">Who It&apos;s For</NavLink>
             <NavLink href="#capabilities">Capabilities</NavLink>
             <NavLink href="#security">Security</NavLink>
-            <Link to="/pricing" className="text-slate-400 hover:text-white transition-colors text-sm font-medium">Pricing</Link>
+            <Link to="/pricing" className="hidden xl:inline text-slate-400 hover:text-white transition-colors text-sm font-medium">Pricing</Link>
           </div>
 
           <div className="hidden md:flex items-center gap-3">
-            <CaseBuddyPhoneCTA variant="nav" />
-            <Link to="/app" className="btn-ghost text-sm px-4 py-2">Sign In</Link>
+            <div className="hidden lg:block">
+              <CaseBuddyPhoneCTA variant="header" />
+            </div>
+            <div className="hidden xl:block">
+              <Link to="/app" className="btn-ghost text-sm px-4 py-2">Sign In</Link>
+            </div>
             <Link to="/app" className="btn-gold text-sm px-5 py-2">
               Open CaseBuddy <ArrowRight size={15} />
             </Link>
@@ -280,8 +284,6 @@ const LandingPage = () => {
             <p className="text-sm sm:text-lg text-slate-500 max-w-3xl mx-auto mb-9 leading-relaxed animate-slide-up" style={{ animationDelay: '0.12s' }}>
               Whether you are a self-represented litigant, a defendant trying to understand what comes next, a solo practitioner trying to multiply your output, or a larger firm trying to standardize how work gets done, CaseBuddy is built to help you accomplish more, move faster, prepare more thoroughly, and pursue better outcomes.
             </p>
-
-            <CaseBuddyPhoneCTA variant="hero" />
 
             <div className="flex flex-col sm:flex-row gap-4 justify-center mb-9 animate-slide-up" style={{ animationDelay: '0.18s' }}>
               <Link to="/app" className="btn-gold text-base px-8 py-3.5 glow-gold">
@@ -555,6 +557,12 @@ const LandingPage = () => {
         </div>
       </section>
 
+      <section className="pb-4 sm:pb-8">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <CaseBuddyPhoneCTA variant="banner" />
+        </div>
+      </section>
+
       <section id="security" className="py-14 sm:py-20 border-t border-white/5">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-10">
@@ -597,6 +605,9 @@ const LandingPage = () => {
               <Link to="/app" className="btn-gold text-base px-8 py-3.5 glow-gold">Open CaseBuddy <ArrowRight size={18} /></Link>
               <Link to="/pricing" className="btn-ghost text-base px-8 py-3.5">See Plans</Link>
             </div>
+            <p className="mt-6 text-sm text-slate-400">
+              Prefer to talk it through? <CaseBuddyPhoneCTA variant="footer" />
+            </p>
           </div>
         </div>
       </section>

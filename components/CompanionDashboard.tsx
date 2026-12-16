@@ -3,6 +3,7 @@ import { AppContext } from '../App';
 import { Link } from 'react-router-dom';
 import { Briefcase, Calendar, Scale, ArrowRight, ShieldCheck, UploadCloud, MessageSquare, Activity, Plus } from 'lucide-react';
 import SimilarCases from './SimilarCases';
+import CaseBuddyPhoneCTA from './CaseBuddyPhoneCTA';
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -54,6 +55,8 @@ const CompanionDashboard = () => {
           Here is your legal overview for {today}. Let's get you prepared.
         </p>
       </div>
+
+      <CaseBuddyPhoneCTA variant="banner" />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Next Hearing Card */}
