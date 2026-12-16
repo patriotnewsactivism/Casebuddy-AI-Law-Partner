@@ -12,6 +12,7 @@ import { OPERATIONAL_AGENTS } from '../agents/personas';
 import { searchCourtListenerCases, CourtCase } from '../services/courtListenerService';
 import SimilarCases from './SimilarCases';
 import WorkflowVisualizer from './WorkflowVisualizer';
+import CaseBuddyPhoneCTA from './CaseBuddyPhoneCTA';
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
 
@@ -215,6 +216,9 @@ const PartnerDashboard = () => {
           </Link>
         </div>
       </div>
+
+      {/* ── CaseBuddy call line ─────────────────────────────────────────── */}
+      <CaseBuddyPhoneCTA variant="banner" />
 
       {/* ── Quick Actions ───────────────────────────────────────────────── */}
       <div className="flex flex-wrap gap-2 -mt-1">

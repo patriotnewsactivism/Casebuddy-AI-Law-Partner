@@ -317,6 +317,12 @@ const LandingPage = () => {
         </div>
       </section>
 
+      <section className="pt-10 sm:pt-14">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <CaseBuddyPhoneCTA variant="banner" />
+        </div>
+      </section>
+
       <div className="section-divider" />
 
       <section id="platform" className="py-14 sm:py-24 relative overflow-hidden">
@@ -555,6 +561,12 @@ const LandingPage = () => {
         </div>
       </section>
 
+      <section className="pb-4 sm:pb-8">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <CaseBuddyPhoneCTA variant="banner" />
+        </div>
+      </section>
+
       <section id="security" className="py-14 sm:py-20 border-t border-white/5">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-10">
@@ -597,6 +609,9 @@ const LandingPage = () => {
               <Link to="/app" className="btn-gold text-base px-8 py-3.5 glow-gold">Open CaseBuddy <ArrowRight size={18} /></Link>
               <Link to="/pricing" className="btn-ghost text-base px-8 py-3.5">See Plans</Link>
             </div>
+            <p className="mt-6 text-sm text-slate-400">
+              Prefer to talk it through? <CaseBuddyPhoneCTA variant="footer" />
+            </p>
           </div>
         </div>
       </section>
