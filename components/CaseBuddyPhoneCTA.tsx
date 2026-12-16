@@ -6,7 +6,7 @@ export const CASEBUDDY_CALL_NUMBER = '+13467174539';
 export const CASEBUDDY_VANITY_NUMBER = '346-717-4LAW';
 export const CASEBUDDY_NUMERIC_NUMBER = '346-717-4539';
 
-type Variant = 'hero' | 'nav' | 'mobile' | 'footer' | 'app' | 'banner';
+type Variant = 'hero' | 'nav' | 'mobile' | 'footer' | 'app' | 'banner' | 'header';
 
 const CaseBuddyPhoneCTA: React.FC<{ variant?: Variant }> = ({ variant = 'hero' }) => {
   const href = `tel:${CASEBUDDY_CALL_NUMBER}`;
@@ -28,6 +28,24 @@ const CaseBuddyPhoneCTA: React.FC<{ variant?: Variant }> = ({ variant = 'hero' }
             346-717-<span className="text-gold-400">4LAW</span>
           </span>
           <span className="block text-xs text-slate-300">346-717-4539 · Tap to call · Prefer the app? Everything here works in-app.</span>
+        </span>
+      </a>
+    );
+  }
+
+  if (variant === 'header') {
+    return (
+      <a
+        href={href}
+        aria-label={ariaLabel}
+        className="group flex items-center gap-2.5 rounded-xl border border-gold-500/30 bg-gold-500/[0.08] px-3 py-1.5 transition-colors hover:border-gold-500/60 hover:bg-gold-500/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-400"
+      >
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gold-500/15 text-gold-400">
+          <PhoneCall size={16} aria-hidden="true" />
+        </span>
+        <span className="leading-tight">
+          <span className="hidden text-[9px] font-bold uppercase tracking-[0.16em] text-gold-400 xl:block">24/7 call line</span>
+          <span className="block whitespace-nowrap text-sm font-black tracking-[0.08em] text-white transition-colors group-hover:text-gold-200">346-717-4LAW</span>
         </span>
       </a>
     );

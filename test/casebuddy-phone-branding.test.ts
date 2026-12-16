@@ -14,7 +14,7 @@ describe('CaseBuddy public calling brand', () => {
     expect(CASEBUDDY_VANITY_NUMBER).toBe('346-717-4LAW');
   });
 
-  it.each(['hero', 'nav', 'mobile', 'footer', 'app', 'banner'] as const)(
+  it.each(['hero', 'nav', 'mobile', 'footer', 'app', 'banner', 'header'] as const)(
     '%s CTA dials the same number and has an accessible numeric label',
     (variant) => {
       const html = renderToStaticMarkup(React.createElement(CaseBuddyPhoneCTA, { variant }));
