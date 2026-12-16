@@ -24,7 +24,7 @@ const CaseBuddyPhoneCTA: React.FC<{ variant?: Variant }> = ({ variant = 'hero' }
         </span>
         <span className="min-w-0">
           <span className="block text-[10px] font-bold uppercase tracking-[0.18em] text-gold-400">CaseBuddy 24/7 call line</span>
-          <span className="block text-2xl font-black tracking-tight text-white sm:text-3xl">
+          <span className="block text-2xl font-black tracking-[0.08em] text-white sm:text-3xl">
             346-717-<span className="text-gold-400">4LAW</span>
           </span>
           <span className="block text-xs text-slate-300">346-717-4539 · Tap to call · Prefer the app? Everything here works in-app.</span>
@@ -69,9 +69,9 @@ const CaseBuddyPhoneCTA: React.FC<{ variant?: Variant }> = ({ variant = 'hero' }
             </span>
             <div className="min-w-0">
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-gold-400">CaseBuddy is one call away</p>
-              <a href={href} aria-label={ariaLabel} className="block text-2xl sm:text-3xl font-black tracking-tight text-white transition-colors hover:text-gold-300">
-                346-717-<span className="text-gold-400">4LAW</span>
-                <span className="ml-2 align-middle text-sm font-semibold text-slate-400">({CASEBUDDY_NUMERIC_NUMBER})</span>
+              <a href={href} aria-label={ariaLabel} className="block text-2xl sm:text-3xl font-black tracking-[0.08em] text-white transition-colors hover:text-gold-300">
+                <span className="whitespace-nowrap">346-717-<span className="text-gold-400">4LAW</span></span>
+                <span className="block text-sm font-semibold tracking-normal text-slate-400 sm:ml-2 sm:inline sm:align-middle">({CASEBUDDY_NUMERIC_NUMBER})</span>
               </a>
               <p className="mt-1 text-xs sm:text-sm text-slate-400 leading-relaxed">
                 Call any time for intake, case questions, and next steps. When you can, use the app — everything here works in-app and is usually the fastest path.

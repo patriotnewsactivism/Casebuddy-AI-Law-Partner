@@ -256,6 +256,10 @@ const LandingPage = () => {
         )}
       </nav>
 
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+        <CaseBuddyPhoneCTA variant="banner" />
+      </div>
+
       <section className="relative min-h-[88vh] flex items-center overflow-hidden">
         <div className="orb orb-gold w-[650px] h-[650px] -top-44 -left-44 animate-float opacity-25" />
         <div className="orb orb-violet w-[520px] h-[520px] top-8 right-[-10rem] opacity-20" style={{ animationDelay: '2s' }} />
@@ -280,8 +284,6 @@ const LandingPage = () => {
             <p className="text-sm sm:text-lg text-slate-500 max-w-3xl mx-auto mb-9 leading-relaxed animate-slide-up" style={{ animationDelay: '0.12s' }}>
               Whether you are a self-represented litigant, a defendant trying to understand what comes next, a solo practitioner trying to multiply your output, or a larger firm trying to standardize how work gets done, CaseBuddy is built to help you accomplish more, move faster, prepare more thoroughly, and pursue better outcomes.
             </p>
-
-            <CaseBuddyPhoneCTA variant="hero" />
 
             <div className="flex flex-col sm:flex-row gap-4 justify-center mb-9 animate-slide-up" style={{ animationDelay: '0.18s' }}>
               <Link to="/app" className="btn-gold text-base px-8 py-3.5 glow-gold">
@@ -314,12 +316,6 @@ const LandingPage = () => {
               </div>
             ))}
           </div>
-        </div>
-      </section>
-
-      <section className="pt-10 sm:pt-14">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <CaseBuddyPhoneCTA variant="banner" />
         </div>
       </section>
 
