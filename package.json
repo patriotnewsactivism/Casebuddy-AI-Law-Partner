@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "check:client-secrets": "node scripts/check-client-secrets.mjs",
+    "check:rls": "node scripts/check-rls-policies.mjs",
     "typecheck": "tsc --noEmit",
     "typecheck:security": "tsc --noEmit -p tsconfig.security.json",
     "build": "npm run typecheck:security && npm run typecheck:server && vite build && npm run check:client-secrets && npm run build:server",
